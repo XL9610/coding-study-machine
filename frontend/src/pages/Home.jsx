@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, go, pad, DIFF } from '../api.js'
+import { api, go, pad, DIFF, t } from '../api.js'
 import { Gear } from '../icons.jsx'
+import Setup from './Setup.jsx'
 
 const SUGGESTED = 'github.com/codecrafters-io/build-your-own-tokenizer'
 // ponytail: hand-picked CodeCrafters courses with a Python starter (checked 2026-12-02); any other URL can still be typed in.
@@ -21,7 +22,7 @@ function ImportDialog({ onClose, imported }) {
 
   async function submit() {
     if (busy) return
-    if (!url.trim()) return setError('请输入仓库地址，例如 ' + SUGGESTED)
+    if (!url.trim()) return setError(t('Enter a repo address, e.g. ', '请输入仓库地址，例如 ') + SUGGESTED)
     setBusy(true); setError('')
     try {
       const { id } = await api('/courses/import', { method: 'POST', body: { repo_url: url } })
@@ -36,8 +37,8 @@ function ImportDialog({ onClose, imported }) {
         <label htmlFor="catalog" style={{ display: 'block', fontSize: 15, fontWeight: 600, marginBottom: 16 }}>Import from GitHub</label>
         <select id="catalog" value={CATALOG.find(([s]) => repoUrl(s) === url.trim())?.[0] || ''} onChange={(e) => setUrl(e.target.value ? repoUrl(e.target.value) : '')}
           style={{ width: '100%', height: 38, padding: '0 8px', marginBottom: 8, borderRadius: 8, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--tx)', fontSize: 13 }}>
-          {CATALOG.map(([s, label]) => <option key={s} value={s}>{label}{imported.includes(s) ? ' ✓ 已导入' : ''}</option>)}
-          <option value="">其他地址（在下面填写）</option>
+          {CATALOG.map(([s, label]) => <option key={s} value={s}>{label}{imported.includes(s) ? t(' ✓ imported', ' ✓ 已导入') : ''}</option>)}
+          <option value="">{t('Other (enter the address below)', '其他地址（在下面填写）')}</option>
         </select>
         <input id="repo" aria-label="Repository URL" ref={input} className="mono" placeholder={SUGGESTED} value={url} onChange={(e) => setUrl(e.target.value)}
           style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid var(--line)', background: 'transparent', color: 'var(--tx)', fontSize: 13, outline: 0 }} />
@@ -52,13 +53,14 @@ function ImportDialog({ onClose, imported }) {
   )
 }
 
-export default function Home() {
+export default function Home({ settings, onSettings }) {
   const [courses, setCourses] = useState(null)
   const [cat, setCat] = useState('All')
   const [importing, setImporting] = useState(false)
   const [cont, setCont] = useState(null) // {course, stage}
 
-  useEffect(() => { api('/courses').then(setCourses) }, [])
+  const loadCourses = () => api('/courses').then(setCourses)
+  useEffect(() => { loadCourses() }, [])
   useEffect(() => {
     if (!courses) return
     const last = localStorage.getItem('lastCourse')
@@ -83,6 +85,8 @@ export default function Home() {
         <a href="#/settings" className="ic" title="Settings (Ctrl+,)" aria-label="Settings"><Gear /></a>
       </header>
 
+      {courses && <Setup settings={settings} onSettings={onSettings} hasCourses={courses.length > 0} onImport={() => setImporting(true)} onSynced={loadCourses} />}
+
       {cont && (
         <a href={`#/course/${cont.course.id}`} className="card" title="Continue"
           style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '16px 32px', margin: '56px 0 72px', padding: 32, borderRadius: 16, border: '1px solid var(--line)' }}>
@@ -97,14 +101,6 @@ export default function Home() {
           </div>
           <span className="btn-hi" style={{ height: 36, padding: '0 16px' }}>Continue</span>
         </a>
-      )}
-
-      {courses && courses.length === 0 && (
-        <div style={{ margin: '56px 0', padding: 32, borderRadius: 16, border: '1px solid var(--line)' }}>
-          <div style={{ fontSize: 17, fontWeight: 600, marginBottom: 6 }}>还没有课程</div>
-          <div className="sm" style={{ marginBottom: 16 }}>从 CodeCrafters 导入一门课。推荐先做 tokenizer（8 关，和 AI 相关）。</div>
-          <button className="btn-line" onClick={() => setImporting(true)}>Import <span className="mono sm">{SUGGESTED}</span></button>
-        </div>
       )}
 
       {!!courses?.length && (

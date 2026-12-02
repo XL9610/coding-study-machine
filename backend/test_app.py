@@ -58,7 +58,7 @@ assert c.get(f"/api/courses/{cid}/stages/3/snapshot").status_code == 404
 
 # stage 2 ships an official solution: answer uses it without calling AI
 msg = c.post(f"/api/courses/{cid}/stages/2/answer").json()["message"]
-assert msg.startswith("这是 CodeCrafters 官方的参考答案") and "app/main.py" in msg
+assert msg.startswith("This is the official CodeCrafters solution") and "app/main.py" in msg
 assert c.get(f"/api/courses/{cid}/stages/2/chat").json()["messages"][-1]["content"] == msg
 
 # ---- fake OpenAI-compatible endpoint: lists models, streams a ReAct turn, answers plain asks
@@ -126,7 +126,7 @@ def chat(body):
 
 ev = chat({"text": "怎么开始？"})
 steps = [e["step"] for e in ev if "step" in e]
-assert steps == ["📄 读取 app/main.py", "📝 已记住：喜欢先看例子"], ev
+assert steps == ["📄 Read app/main.py", "📝 Remembered: 喜欢先看例子"], ev
 assert "".join(e.get("t", "") for e in ev) == "我先看看你的代码。提示：看看 sys.argv。", ev
 tool_msgs = [m for m in seen[-1]["messages"] if m["role"] == "tool"]  # the model observed both results
 assert "def main" in tool_msgs[0]["content"] and tool_msgs[1]["content"] == "已记录", tool_msgs
@@ -151,8 +151,8 @@ c.put("/api/settings", json={"chat_model": "a-model"})
 
 # stage notes after passing: course notes + one profile fact, announced in the chat; only once per stage
 said = c.post(f"/api/courses/{cid}/stages/1/notes").json()["notes"]
-assert said == ["📝 已记下第 1 关的学习笔记", "📝 已记住：喜欢先看例子"], said
-assert "## 第 1 关" in (backend.DATA / "courses" / cid / ".study" / "notes.md").read_text()
+assert said == ["📝 Saved notes for stage 1", "📝 Remembered: 喜欢先看例子"], said
+assert "## Stage 1:" in (backend.DATA / "courses" / cid / ".study" / "notes.md").read_text()
 assert c.post(f"/api/courses/{cid}/stages/1/notes").json()["notes"] == []
 mem = c.get("/api/memory").json()
 assert mem["courses"][0]["id"] == cid and "学会了" in mem["courses"][0]["notes"], mem
@@ -164,11 +164,11 @@ import subprocess  # noqa: E402
 remote = tmp / "remote.git"
 subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
 dev_a, dev_b = backend.DATA, tmp / "data-b"
-assert backend.sync()["message"].startswith("只存在本机")  # not connected yet: local fallback, nothing lost
+assert backend.sync()["message"].startswith("On this computer only")  # not connected yet: local fallback, nothing lost
 c.put("/api/settings", json={"sync_repo": f"file://{remote}"})
 assert c.post("/api/sync/connect").json()["ok"] is True
 backend.DATA = dev_b  # a second device, same account
-assert backend.sync()["message"].startswith("只存在本机")
+assert backend.sync()["message"].startswith("On this computer only")
 backend.connect_remote()
 assert backend.sync()["ok"] is True
 assert c.get(f"/api/courses/{cid}/stages").json()[0]["status"] == "pass"  # progress came over
@@ -186,17 +186,23 @@ backend.DATA = dev_a
 a_chat = json.loads((dev_a / chat2).read_text()) + [{"role": "user", "content": "A 的问题"}]
 (dev_a / chat2).write_text(json.dumps(a_chat, ensure_ascii=False))
 r = backend.sync()
-assert r["ok"] and "两份都留着" in r["message"], r
+assert r["ok"] and "both kept" in r["message"], r
 assert (dev_a / main_rel).read_text() == "# from A\n"  # this device's code stays
 assert (dev_a / f"courses/{cid}/app/main.other-device.py").read_text() == "# from B\n"  # the other one is kept
 merged = [m["content"] for m in json.loads((dev_a / chat2).read_text())]
 assert "A 的问题" in merged and "B 的问题" in merged, merged  # chat from both devices
-assert any("另一台电脑上的 app/main.py" in m["content"] for m in json.loads((dev_a / f"courses/{cid}/.study/chat/2.json").read_text())
+assert any("app/main.py was changed on another computer" in m["content"] for m in json.loads((dev_a / f"courses/{cid}/.study/chat/2.json").read_text())
            if m["role"] == "note")  # stage 2 is the current one: told there
 backend.DATA = dev_b
 assert backend.sync()["ok"] and (dev_b / f"courses/{cid}/app/main.other-device.py").exists()
 c.put("/api/settings", json={"sync_repo": f"file://{tmp}/nope.git"})
 backend.connect_remote()
-assert backend.sync()["message"].startswith("连不上同步仓库")  # broken remote: local fallback
+assert backend.sync()["message"].startswith("Can't reach the sync repo")  # broken remote: local fallback
+
+# language setting: user-facing text follows it (English by default)
+assert c.get("/api/courses/nope/stages").json()["detail"] == "No course called nope"
+c.put("/api/settings", json={"guide_lang": "zh"})
+assert c.get("/api/courses/nope/stages").json()["detail"] == "没有找到课程 nope"
+assert "简体中文" in backend.tutor_context(cid, 2)
 
 print("all checks passed")

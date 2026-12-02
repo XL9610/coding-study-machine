@@ -6,6 +6,6 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5173,
-    proxy: { '/api': 'http://127.0.0.1:8787' },
+    proxy: { '/api': `http://127.0.0.1:${process.env.API_PORT || 8787}` }, // API_PORT: a second instance (e.g. screenshots)
   },
 })

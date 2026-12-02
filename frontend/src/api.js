@@ -38,6 +38,11 @@ export async function* ndjson(path, body, signal) {
   }
 }
 
+// UI language follows the "Language" setting (App calls setLang on every render).
+let lang = 'en'
+export const setLang = (l) => { lang = l === 'zh' ? 'zh' : 'en' }
+export const t = (en, zh) => (lang === 'zh' ? zh : en)
+
 export const go = (hash) => { location.hash = hash }
 
 export const DIFF = { very_easy: 'Very easy', easy: 'Easy', medium: 'Medium', hard: 'Hard' }

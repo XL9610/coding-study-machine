@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from './api.js'
+import { setLang, api } from './api.js'
 import Home from './pages/Home.jsx'
 import Start from './pages/Start.jsx'
 import Settings from './pages/Settings.jsx'
@@ -23,6 +23,7 @@ export default function App() {
   const [[page, id], setRoute] = useState(parse())
   const [settings, setSettings] = useState(null)
   const theme = useTheme(settings?.theme)
+  setLang(settings?.guide_lang)
 
   useEffect(() => {
     const f = () => setRoute(parse())
@@ -38,7 +39,7 @@ export default function App() {
       {page === 'course' ? <Workspace key={id} id={id} settings={settings} onSettings={setSettings} theme={theme} />
         : page === 'start' ? <Start id={id} settings={settings} />
         : page === 'settings' ? <Settings settings={settings} onChange={setSettings} />
-        : <Home />}
+        : <Home settings={settings} onSettings={setSettings} />}
     </div>
   )
 }

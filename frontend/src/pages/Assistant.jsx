@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { api, ndjson } from '../api.js'
+import { api, ndjson, t } from '../api.js'
 import Markdown from '../Markdown.jsx'
 import { Fwd, Caret } from '../icons.jsx'
 
@@ -18,7 +18,7 @@ function Step({ step, detail, memory }) {
       <button onClick={() => setOpen(!open)} title="Show details" style={{ color: 'var(--mut)', textAlign: 'left', fontSize: 12, padding: '2px 0' }}>
         {step} <span style={{ opacity: 0.6 }}>{open ? '▾' : '▸'}</span>
       </button>
-      {memory && <a href="#/settings" style={{ marginLeft: 8, fontSize: 12, color: 'var(--mut)', textDecoration: 'underline' }}>查看记忆</a>}
+      {memory && <a href="#/settings" style={{ marginLeft: 8, fontSize: 12, color: 'var(--mut)', textDecoration: 'underline' }}>{t('See memory', '查看记忆')}</a>}
       {open && <pre className="mono" style={{ margin: '4px 0 0', padding: '8px 10px', background: 'var(--raise)', borderRadius: 6, fontSize: 11, lineHeight: 1.6, maxHeight: 220, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{detail}</pre>}
     </div>
   )
@@ -31,7 +31,7 @@ const Reply = ({ parts }) => (
   </div>
 )
 
-const SHOWN = { hint: (lv) => `给我一个提示（第 ${lv}/4 级）`, why: () => '测试没通过，帮我看看为什么？' }
+const SHOWN = { hint: (lv) => t(`Give me a hint (level ${lv}/4)`, `给我一个提示（第 ${lv}/4 级）`), why: () => t('My tests failed. Can you look at why?', '测试没通过，帮我看看为什么？') }
 
 // Pick the chat model like in Claude/Codex; the choice is saved as the chat model in settings.
 function ModelPicker({ settings, onSettings }) {
@@ -127,9 +127,9 @@ export default forwardRef(function Assistant({ id, n, quotes, setQuotes, noApi, 
       ) : (
         <>
           <div ref={list} style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '8px 20px 20px', display: 'flex', flexDirection: 'column', gap: 20 }}>
-            {!msgs.length && !pending && !busy && <div className="sm">选中代码按 Ctrl+L 引用，或者直接提问。默认只给提示，不直接给答案。</div>}
+            {!msgs.length && !pending && !busy && <div className="sm">{t('Select code and press Ctrl+L to quote it, or just ask. You get hints, not answers, unless you ask for one.', '选中代码按 Ctrl+L 引用，或者直接提问。默认只给提示，不直接给答案。')}</div>}
             {msgs.map((m, i) => m.role === 'user' ? <Bubble key={i}>{m.content}</Bubble>
-              : m.role === 'note' ? <Step key={i} step={m.content} detail="这条记忆可以在设置页查看和修改。" memory />
+              : m.role === 'note' ? <Step key={i} step={m.content} detail={t('You can see and edit memory in Settings.', '这条记忆可以在设置页查看和修改。')} memory />
               : <Reply key={i} parts={m.parts || [{ t: m.content }]} />)}
             {pending && (
               <>
@@ -146,7 +146,7 @@ export default forwardRef(function Assistant({ id, n, quotes, setQuotes, noApi, 
                 </div>
               </>
             )}
-            {busy === 'answer' && <div className="sm">正在准备答案…AI 写的答案要先跑通测试才会给你看，可能需要一两分钟。</div>}
+            {busy === 'answer' && <div className="sm">{t('Preparing the answer… an AI-written answer must pass the tests before you see it, which can take a minute or two.', '正在准备答案…AI 写的答案要先跑通测试才会给你看，可能需要一两分钟。')}</div>}
             {error && <div className="sm bad" style={{ whiteSpace: 'pre-wrap' }}>{error}</div>}
           </div>
 

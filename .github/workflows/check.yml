@@ -1,0 +1,21 @@
+# Self-check on every push to main. If it passes, main becomes `stable`,
+# which is what the installer and the app's auto-update pull.
+name: check
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: astral-sh/setup-uv@v6
+      - run: ./check.sh
+      - name: Promote to stable
+        run: git push origin HEAD:refs/heads/stable

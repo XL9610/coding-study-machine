@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Editor from '@monaco-editor/react'
-import { api, ndjson, go, pad, DIFF } from '../api.js'
+import { api, ndjson, go, pad, DIFF, t } from '../api.js'
 import Markdown from '../Markdown.jsx'
 import Assistant from './Assistant.jsx'
 import { Back, Fwd, Down, Caret, Gear } from '../icons.jsx'
@@ -97,14 +97,14 @@ export default function Workspace({ id, settings, onSettings, theme }) {
     api(`/courses/${id}/stages/${n}`).then(async (st) => {
       if (dead) return
       setStage(st)
-      const t = settings?.guide_lang === 'en' ? 'en' : 'zh'
-      setTab(t)
+      setTab(settings?.guide_lang === 'en' ? 'en' : 'zh')
       await loadFiles(st.files)
       setActive((a) => (st.files.includes(a) ? a : st.files[0]))
     })
     return () => { dead = true }
   }, [n])
-  useEffect(() => { if (stage && stage.n === n && tab === 'zh' && stage.zh == null && guide.state === 'ready') genGuide() }, [stage, tab])
+  const zhMode = settings?.guide_lang === 'zh'
+  useEffect(() => { if (zhMode && stage && stage.n === n && tab === 'zh' && stage.zh == null && guide.state === 'ready') genGuide() }, [stage, tab, zhMode])
 
   // ---- saving
   async function save(path) {
@@ -139,7 +139,7 @@ export default function Workspace({ id, settings, onSettings, theme }) {
     setTest((t) => ({ ...t, state: last?.passed ? 'pass' : 'fail', status: last?.status || t.status }))
     if (last?.passed) {
       loadStages()
-      // Write what was learned into memory, then show the "📝 已记下…" lines in the chat.
+      // Write what was learned into memory, then show the "📝 Saved notes…" lines in the chat.
       if (!noApi) api(`/courses/${id}/stages/${n}/notes`, { method: 'POST' }).then(() => assistant.current?.reload()).catch(() => {})
     }
   }
@@ -195,7 +195,7 @@ export default function Workspace({ id, settings, onSettings, theme }) {
   }
   async function restore(k) {
     setStagesOpen(false)
-    if (!confirm(`把代码回退到第 ${k} 关通过时的样子？\n（现在的代码会先自动保存一份到 git 历史里）`)) return
+    if (!confirm(t(`Put the code back to how it was when you passed stage ${k}?\n(Your current code is saved in the git history first.)`, `把代码回退到第 ${k} 关通过时的样子？\n（现在的代码会先自动保存一份到 git 历史里）`))) return
     try {
       await flush()
       await api(`/courses/${id}/stages/${k}/restore`, { method: 'POST' })
@@ -228,7 +228,7 @@ export default function Workspace({ id, settings, onSettings, theme }) {
 
   if (!stage || !files) return <div className="sm" style={{ padding: 24 }}>Loading…</div>
 
-  const showTab = tab === 'zh' && guide.state === 'failed' ? 'en' : tab
+  const showTab = !zhMode || (tab === 'zh' && guide.state === 'failed') ? 'en' : tab  // English mode: always the original
   const dots = Array.from({ length: n }, (_, i) => i + 1)
   const dotState = (k) => test.status[k] || (test.state === 'running' ? '' : stages[k - 1]?.status === 'pass' ? 'pass' : '')
   const next = stages[n]
@@ -290,8 +290,10 @@ export default function Workspace({ id, settings, onSettings, theme }) {
           <>
             <section style={{ width: leftW, flex: 'none', display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--line)', minHeight: 0 }}>
               <div style={{ height: 44, flex: 'none', display: 'flex', alignItems: 'center', gap: 2, padding: '0 8px 0 16px' }}>
-                <button className="tab" aria-pressed={showTab === 'zh'} onClick={() => { setTab('zh'); if (guide.state === 'failed') genGuide() }}>Guide</button>
-                <button className="tab" aria-pressed={showTab === 'en'} onClick={() => setTab('en')}>Original</button>
+                {zhMode ? <>{/* the Chinese rewrite only makes sense in Chinese mode */}
+                  <button className="tab" aria-pressed={showTab === 'zh'} onClick={() => { setTab('zh'); if (guide.state === 'failed') genGuide() }}>Guide</button>
+                  <button className="tab" aria-pressed={showTab === 'en'} onClick={() => setTab('en')}>Original</button>
+                </> : <span style={{ fontWeight: 500 }}>Guide</span>}
                 <div style={{ flex: 1 }} />
                 <button className="ic" onClick={() => setLeft(false)} title="Hide guide (Ctrl+B)" aria-label="Hide guide"><Back /></button>
               </div>
@@ -366,7 +368,7 @@ export default function Workspace({ id, settings, onSettings, theme }) {
                     <div className="ok" style={{ marginTop: 6 }}>✓ All {n} stages passed</div>
                     {next ? (
                       <button onClick={() => setN(next.n)} className="btn-hi" style={{ marginTop: 10, fontFamily: "Inter, 'Noto Sans SC', sans-serif" }}>Next: {next.name} →</button>
-                    ) : <div className="sm" style={{ marginTop: 6 }}>这门课全部完成了。</div>}
+                    ) : <div className="sm" style={{ marginTop: 6 }}>{t('You finished this course.', '这门课全部完成了。')}</div>}
                   </div>
                 )}
               </div>
@@ -393,7 +395,7 @@ export default function Workspace({ id, settings, onSettings, theme }) {
         <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && setSnap(null)}>
           <div className="modal" style={{ width: 760, maxHeight: '75vh', overflow: 'auto' }}>
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16 }}>
-              <span style={{ fontWeight: 600, fontSize: 15, flex: 1 }}>第 {snap.n} 关通过时的代码 <span className="sm">· read-only</span></span>
+              <span style={{ fontWeight: 600, fontSize: 15, flex: 1 }}>{t(`Code that passed stage ${snap.n}`, `第 ${snap.n} 关通过时的代码`)} <span className="sm">· read-only</span></span>
               <button className="sm" onClick={() => setSnap(null)} title="Close (Esc)">Close</button>
             </div>
             {Object.entries(snap.files).map(([f, body]) => (

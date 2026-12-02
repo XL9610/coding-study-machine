@@ -40,7 +40,7 @@ DEFAULTS = {
     "completion_model": "",
     "sync_repo": "",
     "difficulty": "medium",
-    "guide_lang": "zh",
+    "guide_lang": "en",  # language of the app, the tutor and the stage guides: en | zh
     "theme": "dark",
     "custom_instructions": "",
 }
@@ -88,7 +88,7 @@ def write_json(p: Path, value):
 def run(*cmd, cwd=None) -> str:
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
     if r.returncode:
-        raise HTTPException(500, f"`{' '.join(map(str, cmd[:3]))}` 失败：{(r.stderr or r.stdout)[-800:]}")
+        raise HTTPException(500, T("`{}` failed: {}", "`{}` 失败：{}").format(' '.join(map(str, cmd[:3])), (r.stderr or r.stdout)[-800:]))
     return r.stdout
 
 
@@ -99,7 +99,21 @@ def git(cdir: Path, *args) -> str:
 # ---------------------------------------------------------------- settings
 
 def settings() -> dict:
-    return {**DEFAULTS, **read_json(CONFIG, {}), **read_json(DATA / "settings.json", {})}
+    try:
+        shared = read_json(DATA / "settings.json", {})
+    except ValueError:  # mid-merge during a sync
+        shared = {}
+    return {**DEFAULTS, **read_json(CONFIG, {}), **shared}
+
+
+def T(en: str, zh: str) -> str:
+    """User-facing text in the chosen language."""
+    return zh if settings()["guide_lang"] == "zh" else en
+
+
+def language() -> str:
+    """For prompts: the language the tutor writes in."""
+    return "简体中文" if settings()["guide_lang"] == "zh" else "English"
 
 
 def courses_dir() -> Path:
@@ -139,7 +153,8 @@ def write_settings(s: dict):
 def ai() -> tuple[AsyncOpenAI, dict]:
     s = settings()
     if not s["api_key"] or not s["chat_model"]:
-        raise HTTPException(400, "还没有配置 AI：去设置页填接口地址、API Key 和聊天模型")
+        raise HTTPException(400, T("AI isn't set up yet: add an endpoint, API key and chat model in Settings",
+                                   "还没有配置 AI：去设置页填接口地址、API Key 和聊天模型"))
     return AsyncOpenAI(base_url=s["base_url"], api_key=s["api_key"]), s
 
 
@@ -148,7 +163,7 @@ async def ask(messages, model=None) -> str:
     try:
         r = await client.chat.completions.create(model=model or s["chat_model"], messages=messages)
     except Exception as e:
-        raise HTTPException(502, f"AI 接口出错：{str(e)[:300]}")
+        raise HTTPException(502, T("AI endpoint error: ", "AI 接口出错：") + str(e)[:300])
     return r.choices[0].message.content or ""
 
 
@@ -181,7 +196,7 @@ async def detect_provider(req: Request):
     """Find which provider a key belongs to by listing models; save the endpoint (+ a model if none fits)."""
     key = ((await req.json()).get("api_key") or "").strip() or settings()["api_key"]
     if not key:
-        raise HTTPException(400, "先填 API Key")
+        raise HTTPException(400, T("Enter an API key first", "先填 API Key"))
     for name, url in candidates(key):
         try:
             ids = sorted(m.id for m in (await AsyncOpenAI(base_url=url, api_key=key, timeout=10, max_retries=0).models.list()).data)
@@ -193,7 +208,8 @@ async def detect_provider(req: Request):
             patch["chat_model"] = ids[0]
         write_settings({**s, **patch})
         return {"provider": name, "base_url": url, "models": ids, "settings": get_settings()}
-    raise HTTPException(400, "认不出这个 Key 是哪家的：请在接口地址里手动选服务商或填地址")
+    raise HTTPException(400, T("Couldn't tell which provider this key is from: pick the provider or enter the endpoint yourself",
+                                   "认不出这个 Key 是哪家的：请在接口地址里手动选服务商或填地址"))
 
 
 @app.post("/api/settings/test")
@@ -210,7 +226,7 @@ async def test_connection():
 def course_dir(cid: str) -> Path:
     d = courses_dir() / cid
     if not re.fullmatch(r"[\w.-]+", cid) or not (d / ".study" / "course.json").exists():
-        raise HTTPException(404, f"没有找到课程 {cid}")
+        raise HTTPException(404, T(f"No course called {cid}", f"没有找到课程 {cid}"))
     return d
 
 
@@ -240,7 +256,7 @@ def stages(cid: str) -> list[dict]:
 def stage_info(cid: str, n: int):
     d = definition(cid)
     if not 1 <= n <= len(d["stages"]):
-        raise HTTPException(404, f"没有第 {n} 关")
+        raise HTTPException(404, T(f"There is no stage {n}", f"没有第 {n} 关"))
     st = d["stages"][n - 1]
     src = CACHE / meta(cid)["repo"]
     desc = next(src.glob(f"stage_descriptions/*-{st['slug']}.md"), None)
@@ -269,11 +285,12 @@ def fetch(owner: str, repo: str) -> Path:
 def _import(owner: str, repo: str) -> dict:
     src = fetch(owner, repo)
     if not (src / "course-definition.yml").exists():
-        raise HTTPException(400, "这个仓库里没有 course-definition.yml，不是 CodeCrafters 课程")
+        raise HTTPException(400, T("This repo has no course-definition.yml, so it isn't a CodeCrafters course",
+                                   "这个仓库里没有 course-definition.yml，不是 CodeCrafters 课程"))
     d = yaml.safe_load((src / "course-definition.yml").read_text())
     starter = src / "compiled_starters" / "python"
     if not starter.exists():
-        raise HTTPException(400, "这门课没有 Python 版本")
+        raise HTTPException(400, T("This course has no Python version", "这门课没有 Python 版本"))
     tester = f"{d['slug']}-tester"
     run("go", "build", "-o", "tester", "./cmd/tester", cwd=fetch(owner, tester))
     init_data()
@@ -291,7 +308,7 @@ def _import(owner: str, repo: str) -> dict:
 async def import_course(req: Request):
     m = REPO_RE.fullmatch(((await req.json()).get("repo_url") or "").strip())
     if not m:
-        raise HTTPException(400, "地址格式应为 github.com/owner/build-your-own-xxx")
+        raise HTTPException(400, T("Expected an address like github.com/owner/build-your-own-xxx", "地址格式应为 github.com/owner/build-your-own-xxx"))
     return await asyncio.to_thread(_import, *m.groups())
 
 
@@ -353,7 +370,7 @@ def safe_path(cid: str, rel: str) -> Path:
     c = course_dir(cid).resolve()
     p = (c / rel).resolve()
     if not p.is_relative_to(c / "app"):
-        raise HTTPException(400, "只能读写 app/ 目录下的文件")
+        raise HTTPException(400, T("Only files under app/ can be read or written", "只能读写 app/ 目录下的文件"))
     return p
 
 
@@ -439,7 +456,8 @@ async def test_stage(cid: str, n: int):
 def snapshot(cid: str, n: int):
     c = course_dir(cid)
     if not tag_exists(c, n):
-        raise HTTPException(404, f"第 {n} 关没有保存的代码（只有你亲自跑通的那一关才会保存）")
+        raise HTTPException(404, T(f"No saved code for stage {n} (it's saved when you pass a stage yourself)",
+                                   f"第 {n} 关没有保存的代码（只有你亲自跑通的那一关才会保存）"))
     files = git(c, "ls-tree", "-r", "--name-only", tag(c, n), "--", "app").split("\n")
     return {f: git(c, "show", f"{tag(c, n)}:./{f}") for f in files if f and "__pycache__" not in f}
 
@@ -448,7 +466,7 @@ def snapshot(cid: str, n: int):
 def restore(cid: str, n: int):
     c = course_dir(cid)
     if not tag_exists(c, n):
-        raise HTTPException(404, f"第 {n} 关没有保存的代码")
+        raise HTTPException(404, T(f"No saved code for stage {n}", f"第 {n} 关没有保存的代码"))
     git(c, "add", "-A", "--", ".")  # commit current work first so the restore can be undone from git history
     git(c, "commit", "-q", "--allow-empty", "-m", f"Before restoring stage {n}")
     git(c, "restore", f"--source={tag(c, n)}", "--staged", "--worktree", "--", "app")
@@ -515,7 +533,7 @@ async def chat_window(cid: str, n: int, history: list) -> tuple[str, list]:
         upto = len(history) - CHAT_KEEP
         old = "\n\n".join(f"{m['role']}: {m['content']}" for m in history[sm["upto"]:upto] if m.get("content"))
         try:
-            text = await ask([{"role": "system", "content": prompt("summarize")},
+            text = await ask([{"role": "system", "content": prompt("summarize", language=language())},
                               {"role": "user", "content": f"已有的总结：\n{sm['text'] or '无'}\n\n新的对话：\n{old}"}])
             sm = {"upto": upto, "text": text}
             write_json(p, sm)
@@ -550,7 +568,7 @@ def tutor_context(cid: str, n: int, tools: bool = True) -> str:
         custom=s["custom_instructions"] or "无", profile=read_text(profile_path()) or "还没有",
         notes=read_text(study(cid) / "notes.md") or "还没有", original=original,
         hints="\n\n".join(f"**{h.get('title_markdown', '')}**\n{h.get('body_markdown', '')}" for h in hints) or "无",
-        code=code, last_test=last.read_text()[-3000:] if last.exists() else "还没有运行过测试")
+        code=code, last_test=last.read_text()[-3000:] if last.exists() else "还没有运行过测试", language=language())
 
 
 def tool(name: str, desc: str, **props) -> dict:
@@ -575,13 +593,13 @@ async def run_tool(cid: str, n: int, name: str, args: dict) -> tuple[str, str, b
     """Returns (label shown to the student, result for the model, is_memory)."""
     c = course_dir(cid)
     if name == "list_files":
-        return "📂 列出文件", "\n".join(code_files(cid)), False
+        return T("📂 List files", "📂 列出文件"), "\n".join(code_files(cid)), False
     if name == "read_file":
         path = str(args.get("path", ""))
         try:
-            return f"📄 读取 {path}", safe_path(cid, path).read_text()[:20000], False
+            return T(f"📄 Read {path}", f"📄 读取 {path}"), safe_path(cid, path).read_text()[:20000], False
         except (HTTPException, OSError) as e:
-            return f"📄 读取 {path}（失败）", getattr(e, "detail", str(e)), False
+            return T(f"📄 Read {path} (failed)", f"📄 读取 {path}（失败）"), getattr(e, "detail", str(e)), False
     if name == "run_tests":
         lines, code = [], 1
         async for kind, val in run_tester(c, cid, n):
@@ -592,23 +610,24 @@ async def run_tool(cid: str, n: int, name: str, args: dict) -> tuple[str, str, b
         out = "\n".join(lines)
         (study(cid) / "last_test.txt").write_text("\n".join(lines[-300:]))
         failed = next((m[1] for ln in lines if "Test failed" in ln and (m := STAGE_LINE.match(ln))), None)
-        verdict = "✓ 全部通过" if code == 0 else f"✕ 第 {failed} 关失败" if failed else "✕ 没通过"
-        return f"▶ 运行测试：第 1–{n} 关 {verdict}", out[-4000:], False
+        verdict = T("✓ all passed", "✓ 全部通过") if code == 0 else T(f"✕ stage {failed} failed", f"✕ 第 {failed} 关失败") \
+            if failed else T("✕ failed", "✕ 没通过")
+        return T(f"▶ Run tests: stages 1–{n} {verdict}", f"▶ 运行测试：第 1–{n} 关 {verdict}"), out[-4000:], False
     if name == "diff_since_pass":
         k = next((k for k in range(n, 0, -1) if tag_exists(c, k)), None)
-        ref, what = (tag(c, k), f"第 {k} 关通过时") if k else (f"{cid}/start", "起始代码")
-        return f"± 对比{what}的改动", git(c, "diff", ref, "--", "app")[:8000] or "没有改动", False
+        ref, what = (tag(c, k), T(f"passing stage {k}", f"第 {k} 关通过时")) if k else (f"{cid}/start", T("the starter code", "起始代码"))
+        return T(f"± Changes since {what}", f"± 对比{what}的改动"), git(c, "diff", ref, "--", "app")[:8000] or "没有改动", False
     if name == "peek_solution":
         sol = stage_info(cid, n)[4]
         files = sorted((sol / "code" / "app").rglob("*.py")) if sol and (sol / "code" / "app").exists() else []
         body = "\n\n".join(f"### {p.relative_to(sol / 'code')}\n{p.read_text()}" for p in files)
-        return "🔒 查看官方答案（只给 AI 参考）", body or "这一关没有官方答案。", False
+        return T("🔒 Peek at the official solution (for the AI only)", "🔒 查看官方答案（只给 AI 参考）"), body or "这一关没有官方答案。", False
     if name == "remember":
         text, scope = str(args.get("text", "")).strip(), args.get("scope") if args.get("scope") in MEMORY_LIMIT else "profile"
         if not text:
-            return "📝 记忆（空）", "text 为空，没有记录", False
+            return T("📝 Memory (empty)", "📝 记忆（空）"), "text 为空，没有记录", False
         await add_memory(cid, scope, f"- {text}")
-        return f"📝 已记住：{text}", "已记录", True
+        return T(f"📝 Remembered: {text}", f"📝 已记住：{text}"), "已记录", True
     return f"未知工具 {name}", f"没有叫 {name} 的工具", False
 
 
@@ -680,9 +699,9 @@ async def chat(cid: str, n: int, req: Request):
     level = hint_level(cid, n)
     if kind == "hint":
         level = min(level + 1, 4)
-        shown, extra = f"给我一个提示（第 {level}/4 级）", prompt("hint", level=level)
+        shown, extra = T(f"Give me a hint (level {level}/4)", f"给我一个提示（第 {level}/4 级）"), prompt("hint", level=level)
     elif kind == "why":
-        shown, extra = "测试没通过，帮我看看为什么？", prompt("why", level=max(level, 1))
+        shown, extra = T("My tests failed. Can you look at why?", "测试没通过，帮我看看为什么？"), prompt("why", level=max(level, 1))
     else:
         quotes = "".join(f"> {q['path']}:{q['start']}–{q['end']}\n```python\n{q['code']}\n```\n\n"
                          for q in body.get("quotes") or [])
@@ -708,7 +727,7 @@ async def chat(cid: str, n: int, req: Request):
                     parts.append(dict(ev))
                 yield json.dumps(ev, ensure_ascii=False) + "\n"
         except Exception as e:
-            yield json.dumps({"error": f"AI 接口出错：{str(e)[:300]}"}, ensure_ascii=False) + "\n"
+            yield json.dumps({"error": T("AI endpoint error: ", "AI 接口出错：") + str(e)[:300]}, ensure_ascii=False) + "\n"
         finally:  # also runs on Stop. Nothing produced → nothing saved, so the message can be retried
             if parts:
                 text = "".join(p.get("t", "") for p in parts)
@@ -726,23 +745,23 @@ NOTES_RE = re.compile(r"=== NOTES\s*(.*?)\s*(?:=== PROFILE\s*(.*?)\s*)?$", re.S)
 async def stage_notes(cid: str, n: int):
     """After a stage is passed: write what was learned into the course notes (+ maybe one profile fact)."""
     _, st, _, _, _ = stage_info(cid, n)
-    if f"## 第 {n} 关" in read_text(study(cid) / "notes.md"):
+    if any(h in read_text(study(cid) / "notes.md") for h in (f"## 第 {n} 关", f"## Stage {n}:")):
         return {"notes": []}
     chat_path = study(cid) / "chat" / f"{n}.json"
     talk = "\n".join(f"{m['role']}: {m['content'][:600]}" for m in read_json(chat_path, [])
                      if m["role"] in ("user", "assistant") and m.get("content"))[-6000:]
     c = course_dir(cid)
     code = "\n\n".join(f"### {f}\n{(c / f).read_text()}" for f in code_files(cid))[:8000]
-    out = await ask([{"role": "system", "content": prompt("stage_notes")},
+    out = await ask([{"role": "system", "content": prompt("stage_notes", language=language())},
                      {"role": "user", "content": f"第 {n} 关「{st['name']}」，用了 {hint_level(cid, n)} 级提示。\n\n"
                                                  f"对话：\n{talk or '没有对话'}\n\n通过时的代码：\n{code}"}])
     m = NOTES_RE.search(out)
     notes, fact = (m[1].strip(), (m[2] or "").strip()) if m else (out.strip(), "")
-    await add_memory(cid, "course", f"## 第 {n} 关 {st['name']}\n{notes}")
-    said = [f"📝 已记下第 {n} 关的学习笔记"]
-    if fact and fact not in ("无", "「无」"):
+    await add_memory(cid, "course", T(f"## Stage {n}: {st['name']}", f"## 第 {n} 关 {st['name']}") + f"\n{notes}")
+    said = [T(f"📝 Saved notes for stage {n}", f"📝 已记下第 {n} 关的学习笔记")]
+    if fact and fact.strip("「」.。").lower() not in ("无", "none", ""):
         await add_memory(cid, "profile", f"- {fact}")
-        said.append(f"📝 已记住：{fact}")
+        said.append(T(f"📝 Remembered: {fact}", f"📝 已记住：{fact}"))
     write_json(chat_path, read_json(chat_path, []) + [{"role": "note", "content": s} for s in said])
     return {"notes": said}
 
@@ -771,10 +790,13 @@ async def ai_answer(cid: str, n: int) -> tuple[dict, str]:
         files = {f: body for f, body in FILE_RE.findall(text) if f.startswith("app/") and ".." not in f}
         ok, log = await verify(course_dir(cid), cid, n, files) if files else (False, "没有按格式输出文件")
         if ok:
-            return files, f"这是 AI 写的参考答案，已经用测试器跑通了第 1–{n} 关。"
+            return files, T(f"This answer was written by the AI and passes stages 1–{n} in the tester.",
+                            f"这是 AI 写的参考答案，已经用测试器跑通了第 1–{n} 关。")
         msgs += [{"role": "assistant", "content": text},
                  {"role": "user", "content": f"没有通过测试，输出如下。请修正后按同样格式重新给出完整文件：\n```\n{log[-3000:]}\n```"}]
-    return {}, "AI 写了两次答案都没能通过测试，所以这次不给你看，免得给你一个错的答案。可以换个更强的模型再试，或者先用提示一步步来。"
+    return {}, T("The AI wrote an answer twice and neither passed the tests, so it isn't shown (better no answer than a wrong one). "
+                 "Try a stronger model, or go step by step with hints.",
+                 "AI 写了两次答案都没能通过测试，所以这次不给你看，免得给你一个错的答案。可以换个更强的模型再试，或者先用提示一步步来。")
 
 
 @app.post("/api/courses/{cid}/stages/{n}/answer")
@@ -782,12 +804,12 @@ async def answer(cid: str, n: int):
     _, _, _, _, sol = stage_info(cid, n)
     if sol and (sol / "code" / "app").exists():
         files = {str(p.relative_to(sol / "code")): p.read_text() for p in sorted((sol / "code" / "app").rglob("*.py"))}
-        note = "这是 CodeCrafters 官方的参考答案。"
+        note = T("This is the official CodeCrafters solution.", "这是 CodeCrafters 官方的参考答案。")
     else:
         files, note = await ai_answer(cid, n)
     msg = note + "".join(f"\n\n**{f}**\n```python\n{body}\n```" for f, body in files.items())
     path = study(cid) / "chat" / f"{n}.json"
-    write_json(path, read_json(path, []) + [{"role": "user", "content": "（看答案）"},
+    write_json(path, read_json(path, []) + [{"role": "user", "content": T("(Show answer)", "（看答案）")},
                                            {"role": "assistant", "content": msg}])
     return {"message": msg}
 
@@ -889,13 +911,13 @@ def connect_remote():
         url = repo
     else:
         if not shutil.which("gh"):
-            raise SyncError("没有 gh 命令：填一个完整的 git 仓库地址，或者先装 gh 并登录")
+            raise SyncError(T("gh isn't installed: enter a full git URL, or run the installer again", "没有 gh 命令：填一个完整的 git 仓库地址，或者先装 gh 并登录"))
         view = lambda: subprocess.run(["gh", "repo", "view", repo, "--json", "url", "-q", ".url"], capture_output=True, text=True)  # noqa: E731
         r = view()
         if r.returncode:
             made = subprocess.run(["gh", "repo", "create", repo, "--private"], capture_output=True, text=True)
             if made.returncode:
-                raise SyncError(f"连不上 GitHub（gh 登录了吗？在终端运行 gh auth login）：{made.stderr.strip()[:200]}")
+                raise SyncError(T("Couldn't reach GitHub (signed in?): ", "连不上 GitHub（登录了吗？）：") + made.stderr.strip()[:200])
             r = view()
         url = r.stdout.strip()
         subprocess.run(["gh", "auth", "setup-git"], capture_output=True)
@@ -935,8 +957,10 @@ def resolve(path: str) -> tuple[str, str] | None:
         other.write_text(theirs.stdout)
         g("add", "--", path, str(other.relative_to(DATA)))
         course = DATA / "courses" / Path(path).parts[1]
-        note = (Path(path).parts[1], f"⚠ 另一台电脑上的 {f.relative_to(course)} 和这里的不一样。这里的版本留在原处，"
-                f"另一台的存成了 {other.relative_to(course)}。对比一下，把不要的那个删掉。")
+        note = (Path(path).parts[1], T(f"⚠ {f.relative_to(course)} was changed on another computer too. This computer's version stays where it is; "
+                                       f"the other one is saved as {other.relative_to(course)}. Compare them and delete the one you don't want.",
+                                       f"⚠ 另一台电脑上的 {f.relative_to(course)} 和这里的不一样。这里的版本留在原处，"
+                                       f"另一台的存成了 {other.relative_to(course)}。对比一下，把不要的那个删掉。"))
     elif path.endswith(".json"):
         f.write_text(json.dumps(merge_json(f.name, json.loads(ours.stdout), json.loads(theirs.stdout)), ensure_ascii=False, indent=2))
         g("add", "--", path)
@@ -954,11 +978,11 @@ def sync() -> dict:
             if g("diff", "--cached", "--quiet").returncode:
                 g("commit", "-q", "-m", f"同步：{socket.gethostname()}")
             if g("remote", "get-url", "origin").returncode:
-                return sync_status(False, "只存在本机：还没有连接同步仓库")
+                return sync_status(False, T("On this computer only: no sync repo connected", "只存在本机：还没有连接同步仓库"))
             g("push", "-q", "--force", "origin", "refs/tags/*")  # snapshots: this device's latest wins
             fetched = g("fetch", "-q", "--force", "--tags", "origin")
             if fetched.returncode:
-                return sync_status(False, f"连不上同步仓库，先存在本机：{fetched.stderr.strip()[:200]}")
+                return sync_status(False, T("Can't reach the sync repo, kept on this computer: ", "连不上同步仓库，先存在本机：") + fetched.stderr.strip()[:200])
             notes = []
             if not g("rev-parse", "-q", "--verify", "origin/main").returncode:
                 merged = g("merge", "-q", "--no-edit", "--allow-unrelated-histories", "origin/main")
@@ -966,7 +990,7 @@ def sync() -> dict:
                     conflicted = [p for p in g("diff", "--name-only", "-z", "--diff-filter=U").stdout.split("\0") if p]
                     if not conflicted:
                         g("merge", "--abort")
-                        return sync_status(False, f"合并失败，先存在本机：{merged.stderr.strip()[:200]}")
+                        return sync_status(False, T("Merge failed, kept on this computer: ", "合并失败，先存在本机：") + merged.stderr.strip()[:200])
                     notes = [n for p in conflicted if (n := resolve(p))]
                     g("commit", "-q", "--no-edit")
             for cid, text in notes:  # tell the student in the chat of the stage they're on
@@ -978,16 +1002,17 @@ def sync() -> dict:
                 g("commit", "-q", "-m", "同步：两边都改过的代码都保留了")
             pushed = g("push", "-q", "-u", "origin", "main")
             if pushed.returncode:
-                return sync_status(False, f"推送失败，先存在本机：{pushed.stderr.strip()[:200]}")
-            return sync_status(True, "已同步" + (f"，有 {len(notes)} 个文件两边都改过，两份都留着" if notes else ""))
+                return sync_status(False, T("Push failed, kept on this computer: ", "推送失败，先存在本机：") + pushed.stderr.strip()[:200])
+            return sync_status(True, T("Synced", "已同步") + (T(f"; {len(notes)} file(s) changed on both computers, both kept",
+                                                                 f"，有 {len(notes)} 个文件两边都改过，两份都留着") if notes else ""))
         except Exception as e:  # never lose data over a sync problem
-            return sync_status(False, f"同步出错，数据还在本机：{str(e)[:200]}")
+            return sync_status(False, T("Sync error, your data is still on this computer: ", "同步出错，数据还在本机：") + str(e)[:200])
 
 
 @app.get("/api/sync")
 def get_sync():
     remote = g("remote", "get-url", "origin") if (DATA / ".git").exists() else None
-    return {**read_json(SYNC_STATUS, {"ok": False, "message": "还没有同步过", "time": ""}),
+    return {**read_json(SYNC_STATUS, {"ok": False, "message": T("Not synced yet", "还没有同步过"), "time": ""}),
             "remote": remote.stdout.strip() if remote and not remote.returncode else ""}
 
 
@@ -1002,6 +1027,58 @@ async def sync_connect():
     try:
         await asyncio.to_thread(connect_remote)
     except SyncError as e:
-        sync_status(False, f"只存在本机：{e}")
+        sync_status(False, T("On this computer only: ", "只存在本机：") + str(e))
         return get_sync()
     return await sync_now()
+
+
+# ---------------------------------------------------------------- GitHub sign-in (for sync)
+# GitHub's device flow through gh: the app shows a one-time code, you approve it on github.com,
+# then sync connects to your private repo by itself.
+
+GH_LOGIN: dict = {}  # the running `gh auth login --web`: {"proc": Popen, "code": str}
+
+
+def gh_user() -> str:
+    if not shutil.which("gh"):
+        return ""
+    r = subprocess.run(["gh", "api", "user", "-q", ".login"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+@app.get("/api/github")
+def github_status():
+    p = GH_LOGIN.get("proc")
+    return {"gh": bool(shutil.which("gh")), "user": gh_user(), "code": GH_LOGIN.get("code") if p and p.poll() is None else None}
+
+
+def finish_login(proc: subprocess.Popen):
+    proc.stdout.read()  # returns when GitHub says yes, or the code expires
+    if proc.wait():
+        return
+    subprocess.run(["gh", "auth", "setup-git"], capture_output=True)
+    try:
+        connect_remote()
+    except SyncError as e:
+        sync_status(False, T("On this computer only: ", "只存在本机：") + str(e))
+        return
+    sync()
+
+
+@app.post("/api/github/login")
+def github_login():
+    if not shutil.which("gh"):
+        raise HTTPException(400, T("gh isn't installed: run the installer again", "没有 gh 命令：重新运行一次安装程序就会装上"))
+    p = GH_LOGIN.get("proc")
+    if not (p and p.poll() is None):
+        p = subprocess.Popen(["gh", "auth", "login", "--web", "--hostname", "github.com", "--git-protocol", "https"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             env={**os.environ, "BROWSER": "true", "GH_BROWSER": "true"})  # we open the page ourselves
+        p.stdin.write("\n\n\n")
+        p.stdin.close()
+        code = next((m[1] for line in p.stdout if (m := re.search(r"one-time code: (\S+)", line))), None)
+        if not code:
+            raise HTTPException(502, T("GitHub didn't send a code: check your connection and try again", "GitHub 没有给验证码：检查一下网络再试"))
+        GH_LOGIN.update(proc=p, code=code)
+        threading.Thread(target=finish_login, args=(p,), daemon=True).start()
+    return {"code": GH_LOGIN["code"], "url": "https://github.com/login/device"}

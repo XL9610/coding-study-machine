@@ -1,57 +1,142 @@
 # Coding Study Machine
 
-本地运行的编程学习工具：左边讲解，中间写代码，右边问 AI。课程来自 CodeCrafters（`build-your-own-*`），用它们自带的测试器判断对错。
+**Learn to build real software — Redis, Git, SQLite, a GPT-2 tokenizer — with an AI tutor that gives you hints, not answers.**
 
-## 打开
+A desktop app for working through [CodeCrafters](https://github.com/codecrafters-io)' open-source *build your own X* courses in Python. The stage is on the left, your code is in the middle, and the tutor is on the right. The tutor can read your code and run the official tests, but it can't edit your code.
 
-双击桌面上的 **Coding Study**，会打开一个独立的客户端窗口。关掉窗口，后台程序也会一起停掉。
+![The workspace: stage guide, editor, and the AI tutor explaining a bug](docs/screenshots/workspace.png)
 
-第一次使用：先去 Settings 填 AI 接口（OpenAI 兼容格式），再点 Import 选一门课。
+## Features
 
-## 安装（新电脑）
+- **Real courses, real tests.** Courses are CodeCrafters' open-source course repos, checked by their own Go testers. Each run tests the current stage plus all earlier ones.
+- **A tutor that teaches.** It reads your files, runs the tests and looks at what you changed before answering, and you can see each of those steps in the chat. By default it gives hints, never a full solution.
+- **Hints that go one step deeper each time.** Each press of **Hint** goes one level deeper: *direction → where → pseudo-code → key lines*.
+- **Ask about any code.** Select some code, press `Ctrl+L`, and ask about exactly those lines.
+- **Answers you can trust.** **Show answer** gives the official solution when there is one. Otherwise the AI writes one and runs it against the tester first; if it doesn't pass, you don't see it.
+- **Memory.** After each stage, the tutor notes what you learned and where you got stuck. It also remembers things about you (say "remember: …"). You can read and edit everything it remembers.
+- **Any AI provider.** Works with any OpenAI-compatible API: paste a key and it works out the provider, picks a model and tests it. You can switch models from the chat box.
+- **Sync across computers** through a private GitHub repo, set up in one click. If sync isn't working, everything still works and stays on your computer.
+- **Snapshots.** Every stage you pass is saved, so you can look back at it or roll back to it.
+- **A real desktop app.** Its own window, with the title bar matching the dark or light theme. English or 中文.
 
-需要 WSL（Ubuntu），以及 Windows 上装好 Node.js。在 WSL 里运行这一行：
+## Install (Windows 10 / 11)
 
-```bash
-git clone https://github.com/XL9610/coding-study-machine ~/coding-study/app && ~/coding-study/app/start.sh install
+Open **PowerShell** and paste:
+
+```powershell
+irm https://raw.githubusercontent.com/XL9610/coding-study-machine/stable/install.ps1 | iex
 ```
 
-它会自动装好 WSL 里要用的 uv、Go、Node（装在 `~/.local`，不用 sudo，也不改 `.bashrc`），在 Windows 上装 Electron（装在 `%LOCALAPPDATA%\CodingStudy`），并在桌面放一个 Coding Study 图标。
+Or download [`setup.cmd`](https://raw.githubusercontent.com/XL9610/coding-study-machine/stable/setup.cmd) and double-click it.
 
-客户端窗口的代码在 `desktop/main.js`。
+The installer:
 
-## 跨设备同步
+1. Installs **WSL + Ubuntu** if you don't have them. This step needs admin rights and **one restart**. After the restart, Ubuntu asks you to pick a username and password, and setup then continues by itself.
+2. Sets up the app inside Ubuntu (Python via uv, Go for the testers, Node for the UI). Nothing is installed system-wide and no `sudo` is needed.
+3. Downloads the desktop window, puts **Coding Study** on your desktop, and opens it.
 
-你的代码、进度、聊天、记忆和设置（API Key 除外）都在 `~/coding-study/data/`，它是一个 git 仓库：
+You can run it again at any time; it only adds what's missing. After that, the app keeps itself up to date: each launch pulls the `stable` branch, which only moves forward once the automated checks pass.
 
-- 打开客户端时自动拉取，过关和关闭窗口时自动推送。设置页的 Sync 区域可以看到上次同步的结果，也能手动“立即同步”。
-- 同步仓库在设置页填：留空 = 用 `gh` 在你的 GitHub 上建一个私有仓库 `coding-study-data`；也可以填别的仓库名，或者任意 git 地址。
-- 连不上（没设置、没网、没登录）就只存在本机，不影响使用。
-- 两台电脑都改了同一份代码时，这台的留在原处，另一台的存成 `xxx.other-device.py`，聊天里会提示你；聊天记录和笔记会合并。
-- 新电脑：运行上面的安装命令，它会问你要不要登录 GitHub，登录后自动把数据拉下来。
+### First run
 
-## AI 导师怎么工作
+The home screen walks you through three steps:
 
-- **ReAct 循环**：AI 先想，再调用工具（读文件、跑测试、看改动、偷看官方答案、记住），看结果再想……最多 8 次工具调用后回答。用过的工具在聊天里显示成灰字，点开能看细节。模型不支持工具时，自动退回“把代码直接塞进提示词”的方式。
-- **提示分级**：Hint 按钮每按一次升一级：方向 → 位置 → 伪代码 → 关键片段。每关单独计数。
-- **记忆**：`data/memory/profile.md`（关于你，所有课共用）+ 每门课的 `.study/notes.md`（每过一关自动写）+ 长对话自动总结。都能在设置页直接改。
-- **调教**：所有提示词在 `prompts/`，改了立刻生效。设置页的“自定义指令”会加进每次对话。
+| 1. Connect an AI | 2. Sync (optional) | 3. Pick a course |
+|---|---|---|
+| Paste an API key. The provider and model are detected, then tested. | Click **Sign in with GitHub** and enter the code shown. A private repo `coding-study-data` is created for you. | Tokenizer is a good first course. |
 
-## 检查
+![First-run setup](docs/screenshots/setup.png)
 
-```bash
-./check.sh        # 后端自检：真实课程 + 测试器 + 假 AI，不花钱
-./check.sh ai     # 考卷：用你配置的真实 AI 跑 evals/cases.yml 里的 10 题，另一个 AI 打分（花一点钱）
-./check.sh ai 提示  # 只跑名字里带“提示”的题
+## Courses
+
+All CodeCrafters courses that have a Python version are in the **Import** list:
+
+**AI:** Tokenizer · Inference Engine · Claude Code (beta)
+**Systems:** Redis · Shell · HTTP Server · grep · SQLite · Git · Interpreter · Kafka · DNS Server · BitTorrent · Firewall · Docker
+
+You can also import any other `github.com/codecrafters-io/build-your-own-*` repo by URL. Course content is downloaded from CodeCrafters when you import a course; this repo doesn't include it.
+
+![Home](docs/screenshots/home.png)
+
+## How the tutor works
+
+The tutor runs a **ReAct** loop on the model's native tool calls: it reasons, calls a tool, reads the result, and repeats until it can answer (at most 8 tool calls per reply). It has five tools:
+
+| Tool | What it does |
+|---|---|
+| `read_file` / `list_files` | Reads your code (only under `app/`) |
+| `run_tests` | Runs the official tester on stages 1…N |
+| `diff_since_pass` | Shows what you changed since you last passed a stage |
+| `peek_solution` | Reads the official solution so it can judge your approach (it is told never to paste it) |
+| `remember` | Writes a fact to long-term memory |
+
+If a model doesn't support tool calls, the tutor falls back to putting your code and the latest test output straight into the prompt.
+
+**Memory** is plain Markdown that you can read and edit under *Settings → Memory*:
+
+- `memory/profile.md` is about you and is shared by all courses.
+- Each course has `notes.md`, written automatically each time you pass a stage.
+- Long chats are summarized so the context stays small.
+
+**Tuning the tutor:**
+
+- Every prompt lives in [`prompts/`](prompts) and is re-read on every call, so edits apply right away.
+- *Settings → Custom instructions* adds your own rules to every conversation.
+- `./check.sh ai` runs a 10-question exam ([`evals/cases.yml`](evals/cases.yml)) against your model, graded by a judge model. The questions check whether the tutor leaks answers, sticks to the hint level, explains test failures and remembers things. Run it after changing a prompt or a model.
+
+![Light theme](docs/screenshots/workspace-light.png)
+
+## Sync
+
+All your data lives in one git repo inside WSL, `~/coding-study/data`:
+
+- your code
+- snapshots, saved as git tags
+- progress and chats
+- memory
+- settings
+
+The API key, the endpoint and the sync repo setting stay in `~/coding-study/config.json`, which is never synced.
+
+- **When:** the app pulls when it opens, and pushes when you pass a stage or close the window. You can also press *Settings → Sync → Sync now*.
+- **Where:** a private repo on your GitHub by default. Under *Settings → Sync repo* you can enter another repo name or any git URL (GitHub, GitLab, Gitea, …).
+- **Conflicts:** if the same code changed on two computers, both versions are kept: the other one is saved as `main.other-device.py`, and the chat tells you about it. Chats, progress and notes are merged.
+- **Offline or not signed in:** everything keeps working and stays on your computer. Settings shows the reason.
+
+## Keyboard
+
+| | |
+|---|---|
+| `Ctrl+Enter` | Run tests |
+| `Ctrl+L` | Quote the selected code in the chat |
+| `Ctrl+H` | Next hint |
+| `Ctrl+K` | Stage list (click the stage name when the editor has focus) |
+| `Ctrl+B` / `Ctrl+Alt+B` | Hide or show the guide / the tutor |
+| `Ctrl+J` | Hide or show the test panel |
+| `Ctrl+,` | Settings |
+
+## Development
+
+```
+backend/app.py        FastAPI backend (one file): courses, testers, tutor, memory, sync
+backend/test_app.py   end-to-end self-check: real course + tester, fake AI, two-device sync
+backend/evals.py      the tutor exam (real AI)
+frontend/src/         React + Monaco UI
+desktop/main.js       Electron window: starts/stops the backend in WSL, auto-updates
+prompts/              every prompt the tutor uses
+install.ps1           Windows installer · start.sh  start / install / stop inside WSL
 ```
 
-改了 `prompts/` 或换了模型之后跑一下考卷。完整问答记录在 `evals/last-run.md`。
+```bash
+./start.sh            # backend on :8787, UI on :5173 (open it in a browser, or use the desktop app)
+./check.sh            # self-check; no AI calls, no cost
+./check.sh ai         # tutor exam with your configured model (costs a little)
+```
 
-## 文件在哪
+Every push to `main` runs `./check.sh` on GitHub Actions; if it passes, `main` is promoted to `stable`, which is what installs and auto-updates use.
 
-- `backend/app.py`：全部后端逻辑
-- `frontend/src/`：React + Monaco 前端，页面在 `pages/`
-- `docs/`：设计稿和前端需求
-- `~/coding-study/config.json`：只属于这台电脑的设置（接口地址、API Key、同步仓库）
-- `~/coding-study/data/`：你的全部学习数据（同步的 git 仓库）；每通过一关打一个 `<课程>/stage-N` 标签
-- `~/coding-study/cache/`：下载的课程和测试器
+**Why WSL?** The CodeCrafters testers use Unix-only process APIs, so the backend, the testers and your code run in Linux, and the window runs on Windows. On Linux, `./start.sh` and a browser should work too; this hasn't been tested, and the desktop installer is Windows-only.
+
+## Credits
+
+Course content and testers are by [CodeCrafters](https://github.com/codecrafters-io) (MIT licensed) and are downloaded from their repos when you import a course.
