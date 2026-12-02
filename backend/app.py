@@ -116,6 +116,15 @@ async def ask(messages, model=None) -> str:
     return r.choices[0].message.content or ""
 
 
+@app.get("/api/models")
+async def list_models():
+    client, _ = ai()
+    try:
+        return sorted(m.id for m in (await client.models.list()).data)
+    except Exception:
+        return []  # some endpoints don't support listing; the picker then shows just the current model
+
+
 @app.post("/api/settings/test")
 async def test_connection():
     try:

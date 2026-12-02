@@ -56,4 +56,17 @@ msg = c.post(f"/api/courses/{cid}/stages/2/answer").json()["message"]
 assert msg.startswith("这是 CodeCrafters 官方的参考答案") and "app/main.py" in msg
 assert c.get(f"/api/courses/{cid}/stages/2/chat").json()[-1]["content"] == msg
 
+# model picker: lists the endpoint's models; an endpoint that can't list gives [] instead of an error
+import http.server, threading  # noqa: E401
+class FakeAI(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"object": "list", "data": [{"id": i, "object": "model", "created": 0, "owned_by": "x"} for i in ("b-model", "a-model")]}).encode()
+        self.send_response(200 if self.path == "/v1/models" else 404); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), FakeAI); threading.Thread(target=srv.serve_forever, daemon=True).start()
+c.put("/api/settings", json={"base_url": f"http://127.0.0.1:{srv.server_port}/v1", "chat_model": "a-model"})
+assert c.get("/api/models").json() == ["a-model", "b-model"]
+c.put("/api/settings", json={"base_url": f"http://127.0.0.1:{srv.server_port}/nope"})
+assert c.get("/api/models").json() == []
+
 print("all checks passed")

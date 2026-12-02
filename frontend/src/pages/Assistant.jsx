@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { api, stream } from '../api.js'
 import Markdown from '../Markdown.jsx'
-import { Fwd } from '../icons.jsx'
+import { Fwd, Caret } from '../icons.jsx'
 
 const quoteMd = (qs) => qs.map((q) => `> ${q.path}:${q.start}–${q.end}\n\`\`\`python\n${q.code}\n\`\`\`\n\n`).join('')
 const Bubble = ({ children }) => (
@@ -10,7 +10,25 @@ const Bubble = ({ children }) => (
   </div>
 )
 
-export default forwardRef(function Assistant({ id, n, quotes, setQuotes, noApi, flush, onHide }, ref) {
+// Pick the chat model like in Claude/Codex; the choice is saved as the chat model in settings.
+function ModelPicker({ settings, onSettings }) {
+  const [models, setModels] = useState([])
+  useEffect(() => { api('/models').then(setModels).catch(() => {}) }, [settings.base_url])
+  const model = settings.chat_model
+  return (
+    <label title="Model" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: 0, color: 'var(--mut)' }}>
+      <select aria-label="Model" value={model} className="sm"
+        onChange={(e) => api('/settings', { method: 'PUT', body: { chat_model: e.target.value } }).then(onSettings)}
+        style={{ appearance: 'none', background: 'transparent', border: 0, outline: 0, color: 'inherit', font: 'inherit', fontSize: 12,
+          maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 16px 0 4px', height: 26, cursor: 'pointer' }}>
+        {[...new Set([model, ...models])].map((m) => <option key={m} value={m}>{m}</option>)}
+      </select>
+      <span style={{ position: 'absolute', right: 2, pointerEvents: 'none', display: 'flex' }}><Caret /></span>
+    </label>
+  )
+}
+
+export default forwardRef(function Assistant({ id, n, quotes, setQuotes, noApi, flush, onHide, settings, onSettings }, ref) {
   const [msgs, setMsgs] = useState([])
   const [text, setText] = useState('')
   const [pending, setPending] = useState(null) // {user, reply} while streaming
@@ -124,6 +142,7 @@ export default forwardRef(function Assistant({ id, n, quotes, setQuotes, noApi, 
                 <button onClick={() => send('给我一个提示。')} disabled={!!busy} title="Get a hint (Ctrl+H)"
                   style={{ height: 26, padding: '0 10px', borderRadius: 6, background: 'var(--raise)', fontWeight: 500, fontSize: 12 }}>Hint</button>
                 <div style={{ flex: 1 }} />
+                <ModelPicker settings={settings} onSettings={onSettings} />
                 <button onClick={() => setConfirming(true)} disabled={!!busy} className="sm" title="Show answer (asks to confirm)">Show answer</button>
               </div>
             </div>

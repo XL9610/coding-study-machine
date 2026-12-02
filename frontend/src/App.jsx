@@ -35,7 +35,7 @@ export default function App() {
 
   return (
     <div className="app" data-theme={theme}>
-      {page === 'course' ? <Workspace key={id} id={id} settings={settings} theme={theme} />
+      {page === 'course' ? <Workspace key={id} id={id} settings={settings} onSettings={setSettings} theme={theme} />
         : page === 'start' ? <Start id={id} settings={settings} />
         : page === 'settings' ? <Settings settings={settings} onChange={setSettings} />
         : <Home />}

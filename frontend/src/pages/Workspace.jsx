@@ -32,7 +32,7 @@ function Resizer({ onDrag }) {
   )
 }
 
-export default function Workspace({ id, settings, theme }) {
+export default function Workspace({ id, settings, onSettings, theme }) {
   const [stages, setStages] = useState([])
   const [n, setN] = useState(null)
   const [stage, setStage] = useState(null)
@@ -386,7 +386,7 @@ export default function Workspace({ id, settings, theme }) {
           <>
             <Resizer onDrag={(dx) => setRightW((w) => clamp(w - dx))} />
             <div style={{ width: rightW, flex: 'none', borderLeft: '1px solid var(--line)', minHeight: 0 }}>
-              <Assistant ref={assistant} id={id} n={n} quotes={quotes} setQuotes={setQuotes} noApi={noApi} flush={flush} onHide={() => setRight(false)} />
+              <Assistant ref={assistant} id={id} n={n} quotes={quotes} setQuotes={setQuotes} noApi={noApi} flush={flush} onHide={() => setRight(false)} settings={settings} onSettings={onSettings} />
             </div>
           </>
         )}
