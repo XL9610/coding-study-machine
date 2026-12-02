@@ -239,7 +239,9 @@ export default function Workspace({ id, settings, theme }) {
 
   return (
     <div style={{ height: '100vh', minHeight: 720, display: 'flex', flexDirection: 'column' }}>
-      <header style={{ height: 48, flex: 'none', display: 'flex', alignItems: 'center', gap: 12, padding: '0 12px', borderBottom: '1px solid var(--line)', position: 'relative' }}>
+      <header style={{ height: 48, flex: 'none', display: 'flex', alignItems: 'center', gap: 12, padding: '0 12px',
+        paddingRight: 'calc(12px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))', // room for desktop window buttons
+        borderBottom: '1px solid var(--line)', position: 'relative' }}>
         <a href="#/" className="ic" title="Home (Alt+H)" aria-label="Home"><Back /></a>
         <span style={{ fontWeight: 600 }}>{stage.course}</span>
         <span style={{ color: 'var(--line)' }}>/</span>

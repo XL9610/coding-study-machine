@@ -30,6 +30,8 @@ export default function App() {
     return () => removeEventListener('hashchange', f)
   }, [])
   useEffect(() => { api('/settings').then(setSettings) }, [])
+  // The app window's title bar takes this color.
+  useEffect(() => { document.querySelector('meta[name=theme-color]').content = theme === 'light' ? '#FFFFFF' : '#0B0C0E' }, [theme])
 
   return (
     <div className="app" data-theme={theme}>

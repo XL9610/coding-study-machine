@@ -1,14 +1,17 @@
 /* Tokens and classes taken from the design files (Main/Home/Start/Settings.dc.html). */
 body { margin: 0 }
+/* Desktop window (Electron, frameless): the top strip drags the window, controls stay clickable. No effect in a browser. */
+.app::before { content: ''; position: fixed; inset: 0 0 auto 0; height: 48px; -webkit-app-region: drag; pointer-events: none }
+.app a, .app button, .app input, .app select, .app textarea, .app [role=dialog] { -webkit-app-region: no-drag }
 .app {
   --bg:#0B0C0E; --raise:#16181C; --line:#202329; --tx:#EDEEF0; --mut:#8B9099; --code:#B9BEC6;
   --acc:#C8F250; --hi:#C8F250; --onhi:#0B0C0E; --bad:#F2766B; --s:#E0B46C;
-  min-height: 100vh; background: var(--bg); color: var(--tx);
+  min-height: 100vh; background: var(--bg); color: var(--tx); color-scheme: dark;
   font: 13px/1.5 Inter, 'Noto Sans SC', system-ui, sans-serif;
 }
 .app[data-theme=light] {
   --bg:#FFFFFF; --raise:#F3F4F5; --line:#E4E6E9; --tx:#111315; --mut:#5F656E; --code:#30343A;
-  --acc:#3F6B00; --hi:#C8F250; --onhi:#111315; --bad:#C0352B; --s:#8A4B00;
+  --acc:#3F6B00; --hi:#C8F250; --onhi:#111315; --bad:#C0352B; --s:#8A4B00; color-scheme: light;
 }
 .app * { box-sizing: border-box }
 .app button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none }

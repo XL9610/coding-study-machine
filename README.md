@@ -4,19 +4,21 @@
 
 ## 打开
 
-双击桌面上的 **Coding Study.bat**，浏览器会自动打开。关掉那个黑色窗口，程序就停止了。
+双击桌面上的 **Coding Study**，会打开一个独立的客户端窗口。关掉窗口，后台程序也会一起停掉。
 
 第一次使用：先去 Settings 填 AI 接口（OpenAI 兼容格式），再点 Import 选一门课。
 
 ## 安装（新电脑）
 
-需要 WSL（Ubuntu）。在 WSL 里运行这一行：
+需要 WSL（Ubuntu），以及 Windows 上装好 Node.js。在 WSL 里运行这一行：
 
 ```bash
-git clone https://github.com/XL9610/coding-study-machine ~/coding-study/app && ~/coding-study/app/start.sh
+git clone https://github.com/XL9610/coding-study-machine ~/coding-study/app && ~/coding-study/app/start.sh install
 ```
 
-第一次运行会自动装好 uv、Go、Node（装在 `~/.local`，不用 sudo，也不改 `.bashrc`）。之后把仓库里的 `Coding Study.bat` 复制到 Windows 桌面，以后双击它就行。
+它会自动装好 WSL 里要用的 uv、Go、Node（装在 `~/.local`，不用 sudo，也不改 `.bashrc`），在 Windows 上装 Electron（装在 `%LOCALAPPDATA%\CodingStudy`），并在桌面放一个 Coding Study 图标。
+
+客户端窗口的代码在 `desktop/main.js`。
 
 ## 检查后端
 
