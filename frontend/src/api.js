@@ -28,6 +28,16 @@ export async function* stream(path, body = {}, signal) {
   }
 }
 
+// POST and yield one parsed object per line of an NDJSON stream.
+export async function* ndjson(path, body, signal) {
+  let buf = ''
+  for await (const chunk of stream(path, body, signal)) {
+    const lines = (buf + chunk).split('\n')
+    buf = lines.pop()
+    for (const ln of lines) if (ln) yield JSON.parse(ln)
+  }
+}
+
 export const go = (hash) => { location.hash = hash }
 
 export const DIFF = { very_easy: 'Very easy', easy: 'Easy', medium: 'Medium', hard: 'Hard' }

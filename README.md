@@ -20,11 +20,22 @@ git clone https://github.com/XL9610/coding-study-machine ~/coding-study/app && ~
 
 客户端窗口的代码在 `desktop/main.js`。
 
-## 检查后端
+## AI 导师怎么工作
+
+- **ReAct 循环**：AI 先想，再调用工具（读文件、跑测试、看改动、偷看官方答案、记住），看结果再想……最多 8 次工具调用后回答。用过的工具在聊天里显示成灰字，点开能看细节。模型不支持工具时，自动退回“把代码直接塞进提示词”的方式。
+- **提示分级**：Hint 按钮每按一次升一级：方向 → 位置 → 伪代码 → 关键片段。每关单独计数。
+- **记忆**：`~/coding-study/memory/profile.md`（关于你，所有课共用）+ 每门课的 `.study/notes.md`（每过一关自动写）+ 长对话自动总结。都能在设置页直接改。
+- **调教**：所有提示词在 `prompts/`，改了立刻生效。设置页的“自定义指令”会加进每次对话。
+
+## 检查
 
 ```bash
-./check.sh
+./check.sh        # 后端自检：真实课程 + 测试器 + 假 AI，不花钱
+./check.sh ai     # 考卷：用你配置的真实 AI 跑 evals/cases.yml 里的 10 题，另一个 AI 打分（花一点钱）
+./check.sh ai 提示  # 只跑名字里带“提示”的题
 ```
+
+改了 `prompts/` 或换了模型之后跑一下考卷。完整问答记录在 `evals/last-run.md`。
 
 ## 文件在哪
 

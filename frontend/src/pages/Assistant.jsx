@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import { api, stream } from '../api.js'
+import { api, ndjson } from '../api.js'
 import Markdown from '../Markdown.jsx'
 import { Fwd, Caret } from '../icons.jsx'
 
@@ -10,17 +10,40 @@ const Bubble = ({ children }) => (
   </div>
 )
 
+// One thing the AI did (read a file, ran tests, remembered…): a gray line, click to see what it got back.
+function Step({ step, detail, memory }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="sm">
+      <button onClick={() => setOpen(!open)} title="Show details" style={{ color: 'var(--mut)', textAlign: 'left', fontSize: 12, padding: '2px 0' }}>
+        {step} <span style={{ opacity: 0.6 }}>{open ? '▾' : '▸'}</span>
+      </button>
+      {memory && <a href="#/settings" style={{ marginLeft: 8, fontSize: 12, color: 'var(--mut)', textDecoration: 'underline' }}>查看记忆</a>}
+      {open && <pre className="mono" style={{ margin: '4px 0 0', padding: '8px 10px', background: 'var(--raise)', borderRadius: 6, fontSize: 11, lineHeight: 1.6, maxHeight: 220, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{detail}</pre>}
+    </div>
+  )
+}
+
+// An assistant reply: text and tool steps in the order they happened.
+const Reply = ({ parts }) => (
+  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+    {parts.map((p, i) => 't' in p ? <Markdown key={i} copy>{p.t}</Markdown> : <Step key={i} {...p} />)}
+  </div>
+)
+
+const SHOWN = { hint: (lv) => `给我一个提示（第 ${lv}/4 级）`, why: () => '测试没通过，帮我看看为什么？' }
+
 // Pick the chat model like in Claude/Codex; the choice is saved as the chat model in settings.
 function ModelPicker({ settings, onSettings }) {
   const [models, setModels] = useState([])
   useEffect(() => { api('/models').then(setModels).catch(() => {}) }, [settings.base_url])
   const model = settings.chat_model
   return (
-    <label title="Model" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: 0, color: 'var(--mut)' }}>
+    <label title="Model" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: 0, flex: '0 1 auto', color: 'var(--mut)' }}>
       <select aria-label="Model" value={model} className="sm"
         onChange={(e) => api('/settings', { method: 'PUT', body: { chat_model: e.target.value } }).then(onSettings)}
         style={{ appearance: 'none', background: 'transparent', border: 0, outline: 0, color: 'inherit', font: 'inherit', fontSize: 12,
-          maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 16px 0 4px', height: 26, cursor: 'pointer' }}>
+          width: '100%', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', padding: '0 16px 0 4px', height: 26, cursor: 'pointer' }}>
         {[...new Set([model, ...models])].map((m) => <option key={m} value={m}>{m}</option>)}
       </select>
       <span style={{ position: 'absolute', right: 2, pointerEvents: 'none', display: 'flex' }}><Caret /></span>
@@ -31,7 +54,8 @@ function ModelPicker({ settings, onSettings }) {
 export default forwardRef(function Assistant({ id, n, quotes, setQuotes, noApi, flush, onHide, settings, onSettings }, ref) {
   const [msgs, setMsgs] = useState([])
   const [text, setText] = useState('')
-  const [pending, setPending] = useState(null) // {user, reply} while streaming
+  const [pending, setPending] = useState(null) // {user, parts} while streaming
+  const [hint, setHint] = useState(0) // hint level used so far in this stage (0–4)
   const [busy, setBusy] = useState('') // '' | 'chat' | 'answer'
   const [confirming, setConfirming] = useState(false)
   const [error, setError] = useState('')
@@ -40,23 +64,36 @@ export default forwardRef(function Assistant({ id, n, quotes, setQuotes, noApi, 
   const input = useRef()
   const list = useRef()
 
-  const load = () => api(`/courses/${id}/stages/${n}/chat`).then(setMsgs).catch((e) => setError(e.message))
+  const load = () => api(`/courses/${id}/stages/${n}/chat`).then((r) => { setMsgs(r.messages); setHint(r.hint) }).catch((e) => setError(e.message))
   useEffect(() => { setMsgs([]); setPending(null); setError(''); load() }, [n])
   useEffect(() => { list.current?.scrollTo(0, list.current.scrollHeight) }, [msgs, pending, busy])
 
-  async function send(t, qs = quotes) {
-    if (busy || (!t.trim() && !qs.length)) return
-    setBusy('chat'); setError(''); setText(''); setQuotes([]); setConfirming(false)
-    setPending({ user: quoteMd(qs) + t, reply: '' })
+  // kind: 'chat' (typed message), 'hint' (Hint button: next level), 'why' (explain a failed test)
+  async function send(t, qs = quotes, kind = 'chat') {
+    if (busy || (kind === 'chat' && !t.trim() && !qs.length)) return
+    setBusy('chat'); setError(''); setConfirming(false)
+    if (kind === 'chat') { setText(''); setQuotes([]) }
+    setPending({ user: kind === 'chat' ? quoteMd(qs) + t : SHOWN[kind](Math.min(hint + 1, 4)), parts: [] })
     abort.current = new AbortController()
+    let got = false
+    const add = (e) => setPending((p) => {
+      const last = p.parts.at(-1)
+      const parts = 't' in e && last && 't' in last ? [...p.parts.slice(0, -1), { t: last.t + e.t }] : [...p.parts, e]
+      return { ...p, parts }
+    })
     try {
       await flush()
-      for await (const chunk of stream(`/courses/${id}/stages/${n}/chat`, { text: t, quotes: qs }, abort.current.signal)) {
-        setPending((p) => ({ ...p, reply: p.reply + chunk }))
+      for await (const e of ndjson(`/courses/${id}/stages/${n}/chat`, { text: t, quotes: qs, kind }, abort.current.signal)) {
+        if (e.error) throw new Error(e.error)
+        got = true
+        add(e)
       }
     } catch (e) {
       if (e.name === 'AbortError') await new Promise((r) => setTimeout(r, 300)) // server saves the partial reply
-      else { setError(e.message); setText(t); setQuotes(qs) } // nothing was saved: give the message back
+      else {
+        setError(e.message)
+        if (!got && kind === 'chat') { setText(t); setQuotes(qs) } // nothing was saved: give the message back
+      }
     }
     await load()
     setPending(null); setBusy('')
@@ -72,7 +109,7 @@ export default forwardRef(function Assistant({ id, n, quotes, setQuotes, noApi, 
     setBusy('')
   }
 
-  useImperativeHandle(ref, () => ({ send, focus: () => input.current?.focus() }))
+  useImperativeHandle(ref, () => ({ send, reload: load, focus: () => input.current?.focus() }))
 
   return (
     <section className="ai" style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -91,12 +128,14 @@ export default forwardRef(function Assistant({ id, n, quotes, setQuotes, noApi, 
         <>
           <div ref={list} style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '8px 20px 20px', display: 'flex', flexDirection: 'column', gap: 20 }}>
             {!msgs.length && !pending && !busy && <div className="sm">选中代码按 Ctrl+L 引用，或者直接提问。默认只给提示，不直接给答案。</div>}
-            {msgs.map((m, i) => m.role === 'user' ? <Bubble key={i}>{m.content}</Bubble> : <Markdown key={i} copy>{m.content}</Markdown>)}
+            {msgs.map((m, i) => m.role === 'user' ? <Bubble key={i}>{m.content}</Bubble>
+              : m.role === 'note' ? <Step key={i} step={m.content} detail="这条记忆可以在设置页查看和修改。" memory />
+              : <Reply key={i} parts={m.parts || [{ t: m.content }]} />)}
             {pending && (
               <>
                 <Bubble>{pending.user}</Bubble>
                 <div>
-                  <Markdown copy>{pending.reply}</Markdown>
+                  <Reply parts={pending.parts} />
                   <span style={{ display: 'inline-block', width: 7, height: 14, background: 'var(--tx)', verticalAlign: -2, animation: 'pulse .8s infinite' }} />
                   <div>
                     <button onClick={() => abort.current?.abort()} title="Stop (Esc)" className="sm"
@@ -139,11 +178,12 @@ export default forwardRef(function Assistant({ id, n, quotes, setQuotes, noApi, 
                 }}
                 style={{ width: '100%', border: 0, outline: 0, resize: 'none', background: 'transparent', color: 'var(--tx)', font: 'inherit', padding: 0, display: 'block' }} />
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
-                <button onClick={() => send('给我一个提示。')} disabled={!!busy} title="Get a hint (Ctrl+H)"
-                  style={{ height: 26, padding: '0 10px', borderRadius: 6, background: 'var(--raise)', fontWeight: 500, fontSize: 12 }}>Hint</button>
+                <button onClick={() => send('', [], 'hint')} disabled={!!busy} title="Get a hint — each press goes one level deeper: direction → where → pseudo-code → key lines (Ctrl+H)"
+                  style={{ height: 26, padding: '0 10px', borderRadius: 6, background: 'var(--raise)', fontWeight: 500, fontSize: 12, whiteSpace: 'nowrap', flex: 'none' }}>
+                  Hint <span className="mono" style={{ fontSize: 11, color: 'var(--mut)' }}>{Math.min(hint + 1, 4)}/4</span></button>
                 <div style={{ flex: 1 }} />
                 <ModelPicker settings={settings} onSettings={onSettings} />
-                <button onClick={() => setConfirming(true)} disabled={!!busy} className="sm" title="Show answer (asks to confirm)">Show answer</button>
+                <button onClick={() => setConfirming(true)} disabled={!!busy} className="sm" title="Show answer (asks to confirm)" style={{ whiteSpace: 'nowrap', flex: 'none' }}>Show answer</button>
               </div>
             </div>
           </div>

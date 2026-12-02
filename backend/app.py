@@ -33,7 +33,28 @@ DEFAULTS = {
     "difficulty": "medium",
     "guide_lang": "zh",
     "theme": "dark",
+    "custom_instructions": "",
 }
+# OpenAI-compatible providers: (name, base_url, key prefix that identifies it for sure, or "")
+PROVIDERS = [
+    ("DeepSeek", "https://api.deepseek.com/v1", ""),
+    ("Kimi / Moonshot", "https://api.moonshot.cn/v1", ""),
+    ("硅基流动 SiliconFlow", "https://api.siliconflow.cn/v1", ""),
+    ("阿里云百炼", "https://dashscope.aliyuncs.com/compatible-mode/v1", ""),
+    ("OpenAI", "https://api.openai.com/v1", "sk-proj-"),
+    ("OpenRouter", "https://openrouter.ai/api/v1", "sk-or-"),
+    ("Anthropic", "https://api.anthropic.com/v1", "sk-ant-"),
+    ("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "AIza"),
+    ("Groq", "https://api.groq.com/openai/v1", "gsk_"),
+    ("xAI", "https://api.x.ai/v1", "xai-"),
+    ("智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", ""),
+]
+PROMPTS = Path(__file__).parent.parent / "prompts"
+
+
+def prompt(name: str, **values) -> str:
+    """prompts/<name>.md with {placeholders} filled. Read on every call so edits apply without a restart."""
+    return (PROMPTS / f"{name}.md").read_text().format_map(values)
 AI_COURSES = {"tokenizer", "inference-engine", "claude-code"}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 STAGE_LINE = re.compile(r"\[stage-(\d+)\]")
@@ -92,10 +113,14 @@ async def put_settings(req: Request):
         if not isinstance(v, str) or (k == "api_key" and (not v or "…" in v)):
             continue  # masked / empty key means "keep the old one"
         s[k] = v.strip()
+    write_settings(s)
+    return get_settings()
+
+
+def write_settings(s: dict):
     HOME.mkdir(parents=True, exist_ok=True)
     CONFIG.touch(mode=0o600)
-    CONFIG.write_text(json.dumps(s, indent=2))
-    return get_settings()
+    CONFIG.write_text(json.dumps(s, ensure_ascii=False, indent=2))
 
 
 # ---------------------------------------------------------------- AI
@@ -123,6 +148,41 @@ async def list_models():
         return sorted(m.id for m in (await client.models.list()).data)
     except Exception:
         return []  # some endpoints don't support listing; the picker then shows just the current model
+
+
+@app.get("/api/providers")
+def providers():
+    return [{"name": n, "base_url": u} for n, u, _ in PROVIDERS]
+
+
+def candidates(key: str) -> list[tuple[str, str]]:
+    """Providers to try for this key. A telling prefix means only that provider ever sees the key."""
+    for n, u, pre in PROVIDERS:
+        if pre and key.startswith(pre):
+            return [(n, u)]
+    if not key.startswith("sk-"):
+        return [(n, u) for n, u, _ in PROVIDERS if n == "智谱 GLM"] if "." in key else []
+    return [(n, u) for n, u, pre in PROVIDERS if not pre and n != "智谱 GLM"] + [("OpenAI", "https://api.openai.com/v1")]
+
+
+@app.post("/api/settings/detect")
+async def detect_provider(req: Request):
+    """Find which provider a key belongs to by listing models; save the endpoint (+ a model if none fits)."""
+    key = ((await req.json()).get("api_key") or "").strip() or settings()["api_key"]
+    if not key:
+        raise HTTPException(400, "先填 API Key")
+    for name, url in candidates(key):
+        try:
+            ids = sorted(m.id for m in (await AsyncOpenAI(base_url=url, api_key=key, timeout=10, max_retries=0).models.list()).data)
+        except Exception:
+            continue
+        s = settings()
+        patch = {"base_url": url, "api_key": key}
+        if s["chat_model"] not in ids and ids:
+            patch["chat_model"] = ids[0]
+        write_settings({**s, **patch})
+        return {"provider": name, "base_url": url, "models": ids, "settings": get_settings()}
+    raise HTTPException(400, "认不出这个 Key 是哪家的：请在接口地址里手动选服务商或填地址")
 
 
 @app.post("/api/settings/test")
@@ -266,19 +326,10 @@ def get_stage(cid: str, n: int):
             "zh": zh.read_text() if zh.exists() else None, "files": code_files(cid)}
 
 
-GUIDE_PROMPT = """把下面这一关的英文说明改写成简单易懂的中文，给正在学编程的人看。
-要求：
-- 先用一两句话说清楚“这一关要做什么”，再讲细节。
-- 短句、口语化；专业名词第一次出现时用一句话解释。
-- 代码块、命令、输入输出示例原样保留，不要翻译里面的内容。
-- 最后加一小段「在真实系统里」：说明这一关对应真实软件（比如 GPT-2 的 tokenizer、Redis）里的哪一部分。
-- 直接输出 Markdown，不要额外的开场白。"""
-
-
 @app.post("/api/courses/{cid}/stages/{n}/guide")
 async def make_guide(cid: str, n: int):
     d, st, original, _, _ = stage_info(cid, n)
-    text = await ask([{"role": "system", "content": GUIDE_PROMPT},
+    text = await ask([{"role": "system", "content": prompt("guide")},
                       {"role": "user", "content": f"课程：{d['name']}\n关卡：{st['name']}\n\n{original}"}])
     p = study(cid) / "guide" / f"{n}.zh.md"
     p.parent.mkdir(exist_ok=True)
@@ -389,6 +440,73 @@ def restore(cid: str, n: int):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- memory
+# Plain Markdown the user can read and edit (Settings page):
+#   ~/coding-study/memory/profile.md   about the learner, shared by all courses
+#   .study/notes.md                    what was learned in this course, one section per stage
+#   .study/chat/<n>.summary.json       older part of a long stage chat, summarized
+
+PROFILE = HOME / "memory" / "profile.md"
+MEMORY_LIMIT = {"profile": 1500, "course": 3000}  # characters; over this the AI condenses the file
+
+
+def memory_path(cid: str, scope: str) -> Path:
+    return PROFILE if scope == "profile" else study(cid) / "notes.md"
+
+
+def read_text(p: Path) -> str:
+    return p.read_text().strip() if p.exists() else ""
+
+
+async def add_memory(cid: str, scope: str, text: str):
+    p = memory_path(cid, scope)
+    body = f"{read_text(p)}\n{text.strip()}".strip()
+    if len(body) > MEMORY_LIMIT[scope]:
+        try:
+            body = await ask([{"role": "system", "content": prompt("condense", limit=MEMORY_LIMIT[scope])},
+                              {"role": "user", "content": body}])
+        except HTTPException:
+            pass  # keep it long rather than lose it
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(body.strip() + "\n")
+
+
+@app.get("/api/memory")
+def get_memory():
+    root = courses_dir()
+    courses = [{"id": f.parent.parent.name, "notes": read_text(f.parent / "notes.md")}
+               for f in sorted(root.glob("*/.study/course.json"))] if root.exists() else []
+    return {"profile": read_text(PROFILE), "courses": courses}
+
+
+@app.put("/api/memory")
+async def put_memory(req: Request):
+    b = await req.json()  # {profile} or {course, notes}
+    p = memory_path(b["course"], "course") if b.get("course") else PROFILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text((b.get("notes") if b.get("course") else b.get("profile")) or "")
+    return get_memory()
+
+
+CHAT_MAX, CHAT_KEEP = 20, 10  # past CHAT_MAX unsummarized messages, fold all but the last CHAT_KEEP into the summary
+
+
+async def chat_window(cid: str, n: int, history: list) -> tuple[str, list]:
+    p = study(cid) / "chat" / f"{n}.summary.json"
+    sm = read_json(p, {"upto": 0, "text": ""})
+    if len(history) - sm["upto"] > CHAT_MAX:
+        upto = len(history) - CHAT_KEEP
+        old = "\n\n".join(f"{m['role']}: {m['content']}" for m in history[sm["upto"]:upto] if m.get("content"))
+        try:
+            text = await ask([{"role": "system", "content": prompt("summarize")},
+                              {"role": "user", "content": f"已有的总结：\n{sm['text'] or '无'}\n\n新的对话：\n{old}"}])
+            sm = {"upto": upto, "text": text}
+            write_json(p, sm)
+        except HTTPException:
+            pass  # fall back to the plain recent window
+    return sm["text"], history[sm["upto"]:] if sm["upto"] else history[-CHAT_MAX:]
+
+
 # ---------------------------------------------------------------- tutor
 
 DIFF_HELP = {
@@ -399,82 +517,217 @@ DIFF_HELP = {
 GOALS = {"understand": "看懂原理", "build": "能自己写出来", "interview": "能在面试里讲清楚"}
 
 
-def tutor_context(cid: str, n: int) -> str:
+def tutor_context(cid: str, n: int, tools: bool = True) -> str:
     d, st, original, hints, _ = stage_info(cid, n)
     pref = read_json(study(cid) / "start.json", {})
-    diff = pref.get("difficulty") or settings()["difficulty"]
+    s = settings()
     c = course_dir(cid)
-    code = "\n\n".join(f"### {f}\n```python\n{(c / f).read_text()}\n```" for f in code_files(cid))
+    files = code_files(cid)
+    code = f"用 read_file 工具查看。文件：{'、'.join(files)}" if tools else \
+        "\n\n".join(f"### {f}\n```python\n{(c / f).read_text()}\n```" for f in files)
     last = study(cid) / "last_test.txt"
-    hint_txt = "\n\n".join(f"**{h.get('title_markdown', '')}**\n{h.get('body_markdown', '')}" for h in hints)
-    return f"""你是一位耐心的编程导师。学生正在用 Python 从零实现「{d['name']}」，现在是第 {n}/{len(d['stages'])} 关「{st['name']}」。
-学生的目标：{GOALS.get(pref.get('goal'), '能自己写出来')}。想重点学：{pref.get('focus') or '没有特别指定'}。
-帮助程度：{DIFF_HELP.get(diff, DIFF_HELP['medium'])}
+    return prompt(
+        "tutor", course=d["name"], n=n, total=len(d["stages"]), stage=st["name"],
+        goal=GOALS.get(pref.get("goal"), "能自己写出来"), focus=pref.get("focus") or "没有特别指定",
+        help=DIFF_HELP.get(pref.get("difficulty") or s["difficulty"], DIFF_HELP["medium"]),
+        custom=s["custom_instructions"] or "无", profile=read_text(PROFILE) or "还没有",
+        notes=read_text(study(cid) / "notes.md") or "还没有", original=original,
+        hints="\n\n".join(f"**{h.get('title_markdown', '')}**\n{h.get('body_markdown', '')}" for h in hints) or "无",
+        code=code, last_test=last.read_text()[-3000:] if last.exists() else "还没有运行过测试")
 
-规则：
-1. 默认只给提示，不要写出这一关的完整答案代码；必要时可以给不超过 3 行的示意片段。
-2. 用简单易懂的中文，短句，先说结论。专业名词第一次出现时用一句话解释。
-3. 学生引用了代码时，针对那段代码回答。
-4. 学生问的是概念（比如 UTF-8、BPE）时，可以把概念本身完整讲清楚。
 
-## 关卡说明（英文原文）
-{original}
+def tool(name: str, desc: str, **props) -> dict:
+    return {"type": "function", "function": {"name": name, "description": desc, "parameters": {
+        "type": "object", "properties": props, "required": list(props)}}}
 
-## 官方提示（只供你参考，不要整段照搬给学生）
-{hint_txt or '无'}
 
-## 学生当前的代码
-{code}
+TOOLS = [
+    tool("list_files", "列出学生 app/ 目录下的代码文件。"),
+    tool("read_file", "读取学生的一个代码文件。", path={"type": "string", "description": "比如 app/main.py"}),
+    tool("run_tests", "运行测试器，测这一关和之前所有关，返回输出。要几秒钟。"),
+    tool("diff_since_pass", "看学生的代码和上一次通过关卡时（没通过过就是起始代码）相比改了什么。"),
+    tool("peek_solution", "查看这一关的官方参考答案（不是每关都有）。只给你自己判断用，绝不能把代码给学生。"),
+    tool("remember", "把一条以后有用的事实记进长期记忆。",
+         text={"type": "string", "description": "一句话"},
+         scope={"type": "string", "enum": ["profile", "course"], "description": "profile=关于学生本人（所有课通用）；course=只和这门课有关"}),
+]
+MAX_TOOL_CALLS = 8
 
-## 最近一次测试输出
-```
-{last.read_text()[-4000:] if last.exists() else '还没有运行过测试'}
-```"""
+
+async def run_tool(cid: str, n: int, name: str, args: dict) -> tuple[str, str, bool]:
+    """Returns (label shown to the student, result for the model, is_memory)."""
+    c = course_dir(cid)
+    if name == "list_files":
+        return "📂 列出文件", "\n".join(code_files(cid)), False
+    if name == "read_file":
+        path = str(args.get("path", ""))
+        try:
+            return f"📄 读取 {path}", safe_path(cid, path).read_text()[:20000], False
+        except (HTTPException, OSError) as e:
+            return f"📄 读取 {path}（失败）", getattr(e, "detail", str(e)), False
+    if name == "run_tests":
+        lines, code = [], 1
+        async for kind, val in run_tester(c, cid, n):
+            if kind == "exit":
+                code = val
+            else:
+                lines.append(val)
+        out = "\n".join(lines)
+        (study(cid) / "last_test.txt").write_text("\n".join(lines[-300:]))
+        failed = next((m[1] for ln in lines if "Test failed" in ln and (m := STAGE_LINE.match(ln))), None)
+        verdict = "✓ 全部通过" if code == 0 else f"✕ 第 {failed} 关失败" if failed else "✕ 没通过"
+        return f"▶ 运行测试：第 1–{n} 关 {verdict}", out[-4000:], False
+    if name == "diff_since_pass":
+        k = next((k for k in range(n, 0, -1) if tag_exists(c, k)), None)
+        ref, what = (f"stage-{k}", f"第 {k} 关通过时") if k else (git(c, "rev-list", "--max-parents=0", "HEAD").split()[0], "起始代码")
+        return f"± 对比{what}的改动", git(c, "diff", ref, "--", "app")[:8000] or "没有改动", False
+    if name == "peek_solution":
+        sol = stage_info(cid, n)[4]
+        files = sorted((sol / "code" / "app").rglob("*.py")) if sol and (sol / "code" / "app").exists() else []
+        body = "\n\n".join(f"### {p.relative_to(sol / 'code')}\n{p.read_text()}" for p in files)
+        return "🔒 查看官方答案（只给 AI 参考）", body or "这一关没有官方答案。", False
+    if name == "remember":
+        text, scope = str(args.get("text", "")).strip(), args.get("scope") if args.get("scope") in MEMORY_LIMIT else "profile"
+        if not text:
+            return "📝 记忆（空）", "text 为空，没有记录", False
+        await add_memory(cid, scope, f"- {text}")
+        return f"📝 已记住：{text}", "已记录", True
+    return f"未知工具 {name}", f"没有叫 {name} 的工具", False
+
+
+async def react(cid: str, n: int, msgs: list):
+    """ReAct loop with native tool calls: think → call a tool → observe → … until the model answers.
+    Yields {"t": text} and {"step": label, "detail": result, "memory": bool}. Models without tool
+    support fall back to plain chat with the code put straight into the prompt."""
+    client, s = ai()
+    calls_made, use_tools = 0, True
+    while True:
+        kw = {"tools": TOOLS, "tool_choice": "none" if calls_made >= MAX_TOOL_CALLS else "auto"} if use_tools else {}
+        try:
+            stream = await client.chat.completions.create(model=s["chat_model"], messages=msgs, stream=True, **kw)
+        except Exception:
+            if not use_tools or calls_made:
+                raise
+            use_tools = False
+            msgs[0] = {"role": "system", "content": msgs[0]["content"].replace(
+                tutor_context(cid, n), tutor_context(cid, n, tools=False))}
+            continue
+        text, reasoning, calls = [], [], {}
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            d = chunk.choices[0].delta
+            if getattr(d, "reasoning_content", None):
+                reasoning.append(d.reasoning_content)
+            if d.content:
+                text.append(d.content)
+                yield {"t": d.content}
+            for tc in d.tool_calls or []:
+                c = calls.setdefault(tc.index, {"id": "", "name": "", "args": ""})
+                c["id"] = tc.id or c["id"]
+                if tc.function:
+                    c["name"] += tc.function.name or ""
+                    c["args"] += tc.function.arguments or ""
+        if not calls:
+            return
+        turn = {"role": "assistant", "content": "".join(text) or None, "tool_calls": [
+            {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["args"] or "{}"}}
+            for c in calls.values()]}
+        if reasoning:  # DeepSeek thinking mode wants its reasoning passed back within the same turn
+            turn["reasoning_content"] = "".join(reasoning)
+        msgs.append(turn)
+        for c in calls.values():
+            calls_made += 1
+            try:
+                args = json.loads(c["args"] or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            label, result, memory = await run_tool(cid, n, c["name"], args)
+            yield {"step": label, "detail": result[:1500], "memory": memory}
+            msgs.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+
+
+def hint_level(cid: str, n: int) -> int:
+    return read_json(study(cid) / "hints.json", {}).get(str(n), 0)
 
 
 @app.get("/api/courses/{cid}/stages/{n}/chat")
 def get_chat(cid: str, n: int):
-    return read_json(study(cid) / "chat" / f"{n}.json", [])
+    return {"messages": read_json(study(cid) / "chat" / f"{n}.json", []), "hint": hint_level(cid, n)}
 
 
 @app.post("/api/courses/{cid}/stages/{n}/chat")
 async def chat(cid: str, n: int, req: Request):
-    body = await req.json()  # {text, quotes: [{path, start, end, code}]}
-    quotes = "".join(f"> {q['path']}:{q['start']}–{q['end']}\n```python\n{q['code']}\n```\n\n"
-                     for q in body.get("quotes") or [])
-    user = {"role": "user", "content": quotes + (body.get("text") or "").strip()}
+    body = await req.json()  # {text, quotes: [{path, start, end, code}], kind: chat | hint | why}
+    kind = body.get("kind") or "chat"
+    level = hint_level(cid, n)
+    if kind == "hint":
+        level = min(level + 1, 4)
+        shown, extra = f"给我一个提示（第 {level}/4 级）", prompt("hint", level=level)
+    elif kind == "why":
+        shown, extra = "测试没通过，帮我看看为什么？", prompt("why", level=max(level, 1))
+    else:
+        quotes = "".join(f"> {q['path']}:{q['start']}–{q['end']}\n```python\n{q['code']}\n```\n\n"
+                         for q in body.get("quotes") or [])
+        shown, extra = quotes + (body.get("text") or "").strip(), ""
+    user = {"role": "user", "content": shown}
     path = study(cid) / "chat" / f"{n}.json"
     history = read_json(path, [])
-    client, s = ai()
-    msgs = [{"role": "system", "content": tutor_context(cid, n)},
-            *({"role": m["role"], "content": m["content"]} for m in history[-20:]), user]
-    try:
-        stream = await client.chat.completions.create(model=s["chat_model"], messages=msgs, stream=True)
-    except Exception as e:
-        raise HTTPException(502, f"AI 接口出错：{str(e)[:300]}")
+    ai()  # fail fast with a clear 400 when AI isn't configured
+    summary, recent = await chat_window(cid, n, history)
+    system = tutor_context(cid, n) + (f"\n\n## 这一关之前聊过的内容（总结）\n{summary}" if summary else "")
+    msgs = [{"role": "system", "content": system},
+            *({"role": m["role"], "content": m["content"]} for m in recent
+              if m["role"] in ("user", "assistant") and m.get("content")),
+            {"role": "user", "content": f"{shown}\n\n{extra}".strip()}]
 
     async def gen():
-        out = []
+        parts = []
         try:
-            async for chunk in stream:
-                delta = chunk.choices[0].delta.content if chunk.choices else None
-                if delta:
-                    out.append(delta)
-                    yield delta
-        finally:  # also runs when the user presses Stop: keep the partial answer
-            write_json(path, history + [user, {"role": "assistant", "content": "".join(out)}])
+            async for ev in react(cid, n, msgs):
+                if "t" in ev and parts and "t" in parts[-1]:
+                    parts[-1]["t"] += ev["t"]
+                else:
+                    parts.append(dict(ev))
+                yield json.dumps(ev, ensure_ascii=False) + "\n"
+        except Exception as e:
+            yield json.dumps({"error": f"AI 接口出错：{str(e)[:300]}"}, ensure_ascii=False) + "\n"
+        finally:  # also runs on Stop. Nothing produced → nothing saved, so the message can be retried
+            if parts:
+                text = "".join(p.get("t", "") for p in parts)
+                write_json(path, history + [user, {"role": "assistant", "content": text, "parts": parts}])
+                if kind == "hint":
+                    write_json(study(cid) / "hints.json", {**read_json(study(cid) / "hints.json", {}), str(n): level})
 
-    return StreamingResponse(gen(), media_type="text/plain; charset=utf-8")
+    return StreamingResponse(gen(), media_type="application/x-ndjson")
 
 
-ANSWER_RULES = """
+NOTES_RE = re.compile(r"=== NOTES\s*(.*?)\s*(?:=== PROFILE\s*(.*?)\s*)?$", re.S)
 
-## 现在的任务
-学生点了「看答案」。这一次忽略“只给提示”的规则，写出能通过测试的完整代码。
-输出格式必须严格如下，每个文件一段，写完整文件内容，不要用 markdown 代码块包裹，不要任何解释：
-=== FILE: app/main.py
-<完整文件内容>
-=== END"""
+
+@app.post("/api/courses/{cid}/stages/{n}/notes")
+async def stage_notes(cid: str, n: int):
+    """After a stage is passed: write what was learned into the course notes (+ maybe one profile fact)."""
+    _, st, _, _, _ = stage_info(cid, n)
+    if f"## 第 {n} 关" in read_text(study(cid) / "notes.md"):
+        return {"notes": []}
+    chat_path = study(cid) / "chat" / f"{n}.json"
+    talk = "\n".join(f"{m['role']}: {m['content'][:600]}" for m in read_json(chat_path, [])
+                     if m["role"] in ("user", "assistant") and m.get("content"))[-6000:]
+    c = course_dir(cid)
+    code = "\n\n".join(f"### {f}\n{(c / f).read_text()}" for f in code_files(cid))[:8000]
+    out = await ask([{"role": "system", "content": prompt("stage_notes")},
+                     {"role": "user", "content": f"第 {n} 关「{st['name']}」，用了 {hint_level(cid, n)} 级提示。\n\n"
+                                                 f"对话：\n{talk or '没有对话'}\n\n通过时的代码：\n{code}"}])
+    m = NOTES_RE.search(out)
+    notes, fact = (m[1].strip(), (m[2] or "").strip()) if m else (out.strip(), "")
+    await add_memory(cid, "course", f"## 第 {n} 关 {st['name']}\n{notes}")
+    said = [f"📝 已记下第 {n} 关的学习笔记"]
+    if fact and fact not in ("无", "「无」"):
+        await add_memory(cid, "profile", f"- {fact}")
+        said.append(f"📝 已记住：{fact}")
+    write_json(chat_path, read_json(chat_path, []) + [{"role": "note", "content": s} for s in said])
+    return {"notes": said}
 
 
 async def verify(cdir: Path, cid: str, n: int, files: dict) -> tuple[bool, str]:
@@ -494,7 +747,7 @@ async def verify(cdir: Path, cid: str, n: int, files: dict) -> tuple[bool, str]:
 
 
 async def ai_answer(cid: str, n: int) -> tuple[dict, str]:
-    msgs = [{"role": "system", "content": tutor_context(cid, n) + ANSWER_RULES},
+    msgs = [{"role": "system", "content": tutor_context(cid, n, tools=False) + prompt("answer")},
             {"role": "user", "content": f"请写出能通过第 1 到第 {n} 关全部测试的完整代码。"}]
     for _ in range(2):
         text = await ask(msgs)
@@ -522,15 +775,12 @@ async def answer(cid: str, n: int):
     return {"message": msg}
 
 
-COMPLETE_PROMPT = "你是代码补全引擎。只输出光标处要插入的代码，最多一行。不要解释，不要 markdown，不要重复光标前已有的内容。"
-
-
 @app.post("/api/complete")
 async def complete(req: Request):
     b = await req.json()
     s = settings()
     try:
-        text = await ask([{"role": "system", "content": COMPLETE_PROMPT},
+        text = await ask([{"role": "system", "content": prompt("complete")},
                           {"role": "user", "content": f"文件：{b.get('path', '')}\n<prefix>\n{b.get('prefix', '')[-3000:]}</prefix>"
                                                       f"<suffix>{b.get('suffix', '')[:1000]}\n</suffix>\n输出要插入光标处的内容。"}],
                          model=s["completion_model"] or s["chat_model"])

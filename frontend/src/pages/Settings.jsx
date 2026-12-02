@@ -10,14 +10,35 @@ function Segs({ options, value, onPick }) {
   )
 }
 
+// A multi-line note saved when you click away (custom instructions, memory files).
+function Note({ label, value, onSave, placeholder, rows = 4 }) {
+  const [v, setV] = useState(value)
+  useEffect(() => setV(value), [value])
+  return (
+    <div style={{ padding: '14px 0', borderTop: '1px solid var(--line)' }}>
+      <div className="l" style={{ marginBottom: 8 }}>{label}</div>
+      <textarea className="ta" rows={rows} value={v} placeholder={placeholder} aria-label={label}
+        onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onSave(v)} />
+    </div>
+  )
+}
+
 export default function Settings({ settings, onChange }) {
   const [form, setForm] = useState(null)
   const [key, setKey] = useState('')
   const [showKey, setShowKey] = useState(false)
   const [saved, setSaved] = useState('Saved')
   const [conn, setConn] = useState({ state: 'idle' })
+  const [providers, setProviders] = useState([])
+  const [models, setModels] = useState([])
+  const [memory, setMemory] = useState(null)
 
   useEffect(() => { if (settings && !form) setForm(settings) }, [settings])
+  useEffect(() => {
+    api('/providers').then(setProviders)
+    api('/memory').then(setMemory)
+  }, [])
+  useEffect(() => { if (settings?.api_key_masked) api('/models').then(setModels).catch(() => {}) }, [settings?.base_url, settings?.api_key_masked])
   useEffect(() => {
     const f = (e) => {
       if (e.key === 'Escape') go('/')
@@ -41,12 +62,24 @@ export default function Settings({ settings, onChange }) {
   })
   const pick = (k) => (v) => { setForm({ ...form, [k]: v }); save({ [k]: v }) }
 
-  async function test() {
+  async function test(found = '') {
     if (key) { await save({ api_key: key }); setKey('') }
     setConn({ state: 'loading' })
     const r = await api('/settings/test', { method: 'POST' }).catch((e) => ({ ok: false, error: e.message }))
-    setConn(r.ok ? { state: 'ok' } : { state: 'fail', error: r.error })
+    setConn(r.ok ? { state: 'ok', found } : { state: 'fail', error: r.error })
   }
+
+  // Which provider is this key from? Saves the endpoint (and a model if needed), then tests the connection.
+  async function detect() {
+    setConn({ state: 'loading' })
+    try {
+      const r = await api('/settings/detect', { method: 'POST', body: { api_key: key } })
+      setKey(''); onChange(r.settings); setForm({ ...form, ...r.settings }); setModels(r.models)
+      await test(`${r.provider} · ${r.models.length} 个模型`)
+    } catch (e) { setConn({ state: 'fail', error: e.message }) }
+  }
+
+  const saveMemory = (body) => api('/memory', { method: 'PUT', body }).then(setMemory).then(() => setSaved('Saved'), (e) => setSaved(`Not saved: ${e.message}`))
 
   if (!form) return null
   return (
@@ -59,25 +92,50 @@ export default function Settings({ settings, onChange }) {
       </header>
 
       <h2 style={{ marginTop: 32 }}>AI <span className="sm" style={{ fontWeight: 400 }}>· OpenAI-compatible</span></h2>
-      <div className="row"><label htmlFor="url">Endpoint</label><input id="url" className="in" {...field('base_url')} /></div>
       <div className="row">
         <label htmlFor="key">API key</label>
         <input id="key" className="in" type={showKey ? 'text' : 'password'} autoComplete="off" value={key}
           placeholder={form.api_key_masked || 'sk-…'} onChange={(e) => setKey(e.target.value)}
           onBlur={() => { if (key) { save({ api_key: key }); setKey('') } }} />
         <button onClick={() => setShowKey(!showKey)} className="sm" title="Show / hide key">{showKey ? 'Hide' : 'Show'}</button>
+        <button onMouseDown={(e) => e.preventDefault()} onClick={detect} className="sm" style={{ textDecoration: 'underline' }}
+          title="Find out which provider this key is from. Keys with a telling prefix (sk-or-, sk-ant-, AIza…) only go to that provider; plain sk- keys are tried on DeepSeek, Kimi, SiliconFlow, Alibaba and OpenAI's official endpoints.">自动识别</button>
       </div>
-      <div className="row"><label htmlFor="chat">Chat model</label><input id="chat" className="in" placeholder="[model name]" {...field('chat_model')} /></div>
-      <div className="row"><label htmlFor="comp">Completion model</label><input id="comp" className="in" placeholder="Same as chat" {...field('completion_model')} /></div>
+      <div className="row">
+        <label htmlFor="prov">Provider</label>
+        <select id="prov" className="in" value={providers.find((p) => p.base_url === form.base_url)?.base_url || ''}
+          onChange={(e) => e.target.value && pick('base_url')(e.target.value)}>
+          {providers.map((p) => <option key={p.base_url} value={p.base_url}>{p.name}</option>)}
+          <option value="">自定义（在下面填地址）</option>
+        </select>
+      </div>
+      <div className="row"><label htmlFor="url">Endpoint</label><input id="url" className="in" {...field('base_url')} /></div>
+      <datalist id="models">{models.map((m) => <option key={m} value={m} />)}</datalist>
+      <div className="row"><label htmlFor="chat">Chat model</label><input id="chat" className="in" list="models" placeholder="[model name]" {...field('chat_model')} /></div>
+      <div className="row"><label htmlFor="comp">Completion model</label><input id="comp" className="in" list="models" placeholder="Same as chat" {...field('completion_model')} /></div>
       <div className="row">
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 10 }}>
           {conn.state === 'loading' && <span className="sm" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <span style={{ width: 12, height: 12, borderRadius: 6, border: '1.5px solid var(--line)', borderTopColor: 'var(--tx)', animation: 'spin .7s linear infinite' }} />Connecting…</span>}
-          {conn.state === 'ok' && <span className="ok">✓ Connected</span>}
+          {conn.state === 'ok' && <span className="ok">✓ 能用{conn.found && <span className="sm"> · {conn.found}</span>}</span>}
           {conn.state === 'fail' && <span className="bad">✕ {conn.error}</span>}
         </div>
-        <button onClick={test} title="Test connection (Ctrl+T)" className="btn-line">Test connection</button>
+        <button onClick={() => test()} title="Send a tiny test message with these settings (Ctrl+T)" className="btn-line">测试能不能用</button>
       </div>
+
+      <h2>Tutor</h2>
+      <Note label="自定义指令（AI 每次回答都会照做）" value={form.custom_instructions || ''} placeholder="比如：多举生活中的例子；回答尽量短。"
+        onSave={(v) => { setForm({ ...form, custom_instructions: v }); save({ custom_instructions: v }) }} />
+
+      <h2>Memory <span className="sm" style={{ fontWeight: 400 }}>· AI 记住的东西，可以直接改</span></h2>
+      {memory && <>
+        <Note label="关于你（所有课程共用）" value={memory.profile} placeholder="还没有。AI 发现有用的事实，或者你说“记住……”时会写在这里。"
+          onSave={(v) => saveMemory({ profile: v })} />
+        {memory.courses.map((c) => (
+          <Note key={c.id} label={`课程笔记 · ${c.id}`} value={c.notes} rows={6} placeholder="每通过一关，AI 会在这里写下学到了什么。"
+            onSave={(v) => saveMemory({ course: c.id, notes: v })} />
+        ))}
+      </>}
 
       <h2>Learning</h2>
       <div className="row"><label htmlFor="dir">Courses folder</label><input id="dir" className="in" {...field('courses_dir')} /></div>

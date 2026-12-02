@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Editor from '@monaco-editor/react'
-import { api, stream, go, pad, DIFF } from '../api.js'
+import { api, ndjson, go, pad, DIFF } from '../api.js'
 import Markdown from '../Markdown.jsx'
 import Assistant from './Assistant.jsx'
 import { Back, Fwd, Down, Caret, Gear } from '../icons.jsx'
@@ -129,22 +129,19 @@ export default function Workspace({ id, settings, onSettings, theme }) {
     await flush()
     setTestsOpen(true)
     setTest({ state: 'running', status: {}, lines: [] })
-    let buf = ''
     let last = null
     try {
-      for await (const chunk of stream(`/courses/${id}/stages/${n}/test`)) {
-        buf += chunk
-        const parts = buf.split('\n')
-        buf = parts.pop()
-        for (const p of parts.filter(Boolean)) {
-          const e = JSON.parse(p)
-          if (e.done) last = e
-          else setTest((t) => ({ ...t, status: e.status, lines: [...t.lines, e.line] }))
-        }
+      for await (const e of ndjson(`/courses/${id}/stages/${n}/test`)) {
+        if (e.done) last = e
+        else setTest((t) => ({ ...t, status: e.status, lines: [...t.lines, e.line] }))
       }
     } catch (e) { setTest((t) => ({ ...t, lines: [...t.lines, `✕ ${e.message}`] })) }
     setTest((t) => ({ ...t, state: last?.passed ? 'pass' : 'fail', status: last?.status || t.status }))
-    if (last?.passed) loadStages()
+    if (last?.passed) {
+      loadStages()
+      // Write what was learned into memory, then show the "📝 已记下…" lines in the chat.
+      if (!noApi) api(`/courses/${id}/stages/${n}/notes`, { method: 'POST' }).then(() => assistant.current?.reload()).catch(() => {})
+    }
   }
   useEffect(() => { out.current?.scrollTo(0, out.current.scrollHeight) }, [test.lines.length, test.state])
 
@@ -219,7 +216,7 @@ export default function Workspace({ id, settings, onSettings, theme }) {
       hit(e.ctrlKey && !e.altKey && k === 'b', () => setLeft((l) => !l)) ||
       hit(e.ctrlKey && k === 'j', () => setTestsOpen((t) => !t)) ||
       hit(e.ctrlKey && k === 'k', () => setStagesOpen((o) => !o)) ||
-      hit(e.ctrlKey && !e.shiftKey && k === 'h', () => { setRight(true); assistant.current?.send('给我一个提示。', []) }) ||
+      hit(e.ctrlKey && !e.shiftKey && k === 'h', () => { setRight(true); assistant.current?.send('', [], 'hint') }) ||
       hit(e.ctrlKey && e.shiftKey && e.code === 'Space', toggleCompletion) ||
       hit(e.ctrlKey && e.key === ',', () => go('/settings')) ||
       hit(e.altKey && k === 'h', () => go('/')) ||
@@ -361,7 +358,7 @@ export default function Workspace({ id, settings, onSettings, theme }) {
                   <div key={i} className={/Test passed|passed$/.test(l) ? 'ok' : /failed|error|✕/i.test(l) ? 'bad' : ''} style={{ whiteSpace: 'pre-wrap' }}>{l}</div>
                 ))}
                 {test.state === 'fail' && (
-                  <button onClick={() => { setRight(true); assistant.current?.send('测试没通过，帮我看看为什么？', []) }} title="Send this failure to AI"
+                  <button onClick={() => { setRight(true); assistant.current?.send('', [], 'why') }} title="Send this failure to AI"
                     style={{ marginTop: 10, height: 28, padding: '0 12px', borderRadius: 6, border: '1px solid var(--line)', font: '500 12px Inter, sans-serif' }}>Ask AI why →</button>
                 )}
                 {test.state === 'pass' && (
