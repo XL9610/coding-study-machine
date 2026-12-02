@@ -1,10 +1,14 @@
 """Coding Study backend: CodeCrafters courses + their testers + an AI tutor.
 
 One file on purpose. Data lives outside the repo:
-  ~/coding-study/config.json        settings (API key included, chmod 600)
+  ~/coding-study/config.json        this device only: endpoint, API key (chmod 600), sync repo
+  ~/coding-study/sync.json          this device only: last sync result
   ~/coding-study/cache/<repo>       cloned course + tester repos (tester binary: <tester>/tester)
-  <courses_dir>/<slug>/             your code, a git repo; stage-N tags = passed snapshots
-  <courses_dir>/<slug>/.study/      course.json, start.json, progress.json, guide/, chat/, last_test.txt
+  ~/coding-study/data/              ONE git repo, synced across devices (see "sync"):
+    settings.json                   settings shared by all devices (models, difficulty, theme, …)
+    memory/profile.md               what the tutor knows about you
+    courses/<slug>/                 your code; tags <slug>/stage-N = passed snapshots, <slug>/start = starter
+    courses/<slug>/.study/          course.json, start.json, progress.json, hints.json, notes.md, guide/, chat/
 """
 
 import asyncio
@@ -12,8 +16,11 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -24,17 +31,20 @@ from openai import AsyncOpenAI
 HOME = Path.home() / "coding-study"
 CACHE = HOME / "cache"
 CONFIG = HOME / "config.json"
+DATA = HOME / "data"
+SYNC_STATUS = HOME / "sync.json"
 DEFAULTS = {
     "base_url": "https://api.openai.com/v1",
     "api_key": "",
     "chat_model": "",
     "completion_model": "",
-    "courses_dir": "~/coding-study/courses",
+    "sync_repo": "",
     "difficulty": "medium",
     "guide_lang": "zh",
     "theme": "dark",
     "custom_instructions": "",
 }
+LOCAL = {"base_url", "api_key", "sync_repo"}  # per device; every other setting syncs via data/settings.json
 # OpenAI-compatible providers: (name, base_url, key prefix that identifies it for sure, or "")
 PROVIDERS = [
     ("DeepSeek", "https://api.deepseek.com/v1", ""),
@@ -89,11 +99,11 @@ def git(cdir: Path, *args) -> str:
 # ---------------------------------------------------------------- settings
 
 def settings() -> dict:
-    return {**DEFAULTS, **read_json(CONFIG, {})}
+    return {**DEFAULTS, **read_json(CONFIG, {}), **read_json(DATA / "settings.json", {})}
 
 
 def courses_dir() -> Path:
-    return Path(settings()["courses_dir"]).expanduser()
+    return DATA / "courses"
 
 
 @app.get("/api/settings")
@@ -120,7 +130,8 @@ async def put_settings(req: Request):
 def write_settings(s: dict):
     HOME.mkdir(parents=True, exist_ok=True)
     CONFIG.touch(mode=0o600)
-    CONFIG.write_text(json.dumps(s, ensure_ascii=False, indent=2))
+    CONFIG.write_text(json.dumps({k: v for k, v in s.items() if k in LOCAL}, ensure_ascii=False, indent=2))
+    write_json(DATA / "settings.json", {k: v for k, v in s.items() if k in DEFAULTS and k not in LOCAL})
 
 
 # ---------------------------------------------------------------- AI
@@ -265,14 +276,13 @@ def _import(owner: str, repo: str) -> dict:
         raise HTTPException(400, "这门课没有 Python 版本")
     tester = f"{d['slug']}-tester"
     run("go", "build", "-o", "tester", "./cmd/tester", cwd=fetch(owner, tester))
+    init_data()
     cdir = courses_dir() / d["slug"]
-    if not (cdir / ".git").exists():
-        shutil.copytree(starter, cdir, dirs_exist_ok=True)
-        with open(cdir / ".gitignore", "a") as f:
-            f.write("\n.study/\n")
-        git(cdir, "init", "-q")
-        git(cdir, "add", "-A")
-        git(cdir, "commit", "-q", "-m", "Starter code")
+    if not cdir.exists():
+        shutil.copytree(starter, cdir)
+        git(cdir, "add", "-A", "--", ".")
+        git(cdir, "commit", "-q", "-m", f"Import {d['slug']}")
+        git(cdir, "tag", "-f", f"{d['slug']}/start")
     write_json(cdir / ".study" / "course.json", {"owner": owner, "repo": repo, "tester": tester})
     return {"id": d["slug"]}
 
@@ -379,8 +389,12 @@ async def run_tester(cdir: Path, cid: str, upto: int):
             proc.kill()
 
 
+def tag(cdir: Path, n: int) -> str:
+    return f"{cdir.name}/stage-{n}"
+
+
 def tag_exists(cdir: Path, n: int) -> bool:
-    return subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/stage-{n}"],
+    return subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag(cdir, n)}"],
                           cwd=cdir, capture_output=True).returncode == 0
 
 
@@ -390,9 +404,10 @@ def mark_passed(cid: str, n: int):
     prog["passed"] = sorted(set(prog["passed"]) | set(range(1, n + 1)))
     write_json(p, prog)
     c = course_dir(cid)
-    git(c, "add", "-A")
-    git(c, "commit", "-q", "--allow-empty", "-m", f"Pass stage {n}: {definition(cid)['stages'][n - 1]['name']}")
-    git(c, "tag", "-f", f"stage-{n}")
+    git(c, "add", "-A", "--", ".")
+    git(c, "commit", "-q", "--allow-empty", "-m", f"Pass {cid} stage {n}: {definition(cid)['stages'][n - 1]['name']}")
+    git(c, "tag", "-f", tag(c, n))
+    threading.Thread(target=sync, daemon=True).start()
 
 
 @app.post("/api/courses/{cid}/stages/{n}/test")
@@ -425,8 +440,8 @@ def snapshot(cid: str, n: int):
     c = course_dir(cid)
     if not tag_exists(c, n):
         raise HTTPException(404, f"第 {n} 关没有保存的代码（只有你亲自跑通的那一关才会保存）")
-    files = git(c, "ls-tree", "-r", "--name-only", f"stage-{n}", "--", "app").split("\n")
-    return {f: git(c, "show", f"stage-{n}:{f}") for f in files if f and "__pycache__" not in f}
+    files = git(c, "ls-tree", "-r", "--name-only", tag(c, n), "--", "app").split("\n")
+    return {f: git(c, "show", f"{tag(c, n)}:./{f}") for f in files if f and "__pycache__" not in f}
 
 
 @app.post("/api/courses/{cid}/stages/{n}/restore")
@@ -434,24 +449,26 @@ def restore(cid: str, n: int):
     c = course_dir(cid)
     if not tag_exists(c, n):
         raise HTTPException(404, f"第 {n} 关没有保存的代码")
-    git(c, "add", "-A")  # commit current work first so the restore can be undone from git history
+    git(c, "add", "-A", "--", ".")  # commit current work first so the restore can be undone from git history
     git(c, "commit", "-q", "--allow-empty", "-m", f"Before restoring stage {n}")
-    git(c, "restore", f"--source=stage-{n}", "--staged", "--worktree", "--", "app")
+    git(c, "restore", f"--source={tag(c, n)}", "--staged", "--worktree", "--", "app")
     return {"ok": True}
 
 
 # ---------------------------------------------------------------- memory
 # Plain Markdown the user can read and edit (Settings page):
-#   ~/coding-study/memory/profile.md   about the learner, shared by all courses
+#   data/memory/profile.md             about the learner, shared by all courses
 #   .study/notes.md                    what was learned in this course, one section per stage
 #   .study/chat/<n>.summary.json       older part of a long stage chat, summarized
 
-PROFILE = HOME / "memory" / "profile.md"
+def profile_path() -> Path:
+    return DATA / "memory" / "profile.md"
+
 MEMORY_LIMIT = {"profile": 1500, "course": 3000}  # characters; over this the AI condenses the file
 
 
 def memory_path(cid: str, scope: str) -> Path:
-    return PROFILE if scope == "profile" else study(cid) / "notes.md"
+    return profile_path() if scope == "profile" else study(cid) / "notes.md"
 
 
 def read_text(p: Path) -> str:
@@ -476,13 +493,13 @@ def get_memory():
     root = courses_dir()
     courses = [{"id": f.parent.parent.name, "notes": read_text(f.parent / "notes.md")}
                for f in sorted(root.glob("*/.study/course.json"))] if root.exists() else []
-    return {"profile": read_text(PROFILE), "courses": courses}
+    return {"profile": read_text(profile_path()), "courses": courses}
 
 
 @app.put("/api/memory")
 async def put_memory(req: Request):
     b = await req.json()  # {profile} or {course, notes}
-    p = memory_path(b["course"], "course") if b.get("course") else PROFILE
+    p = memory_path(b["course"], "course") if b.get("course") else profile_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text((b.get("notes") if b.get("course") else b.get("profile")) or "")
     return get_memory()
@@ -530,7 +547,7 @@ def tutor_context(cid: str, n: int, tools: bool = True) -> str:
         "tutor", course=d["name"], n=n, total=len(d["stages"]), stage=st["name"],
         goal=GOALS.get(pref.get("goal"), "能自己写出来"), focus=pref.get("focus") or "没有特别指定",
         help=DIFF_HELP.get(pref.get("difficulty") or s["difficulty"], DIFF_HELP["medium"]),
-        custom=s["custom_instructions"] or "无", profile=read_text(PROFILE) or "还没有",
+        custom=s["custom_instructions"] or "无", profile=read_text(profile_path()) or "还没有",
         notes=read_text(study(cid) / "notes.md") or "还没有", original=original,
         hints="\n\n".join(f"**{h.get('title_markdown', '')}**\n{h.get('body_markdown', '')}" for h in hints) or "无",
         code=code, last_test=last.read_text()[-3000:] if last.exists() else "还没有运行过测试")
@@ -579,7 +596,7 @@ async def run_tool(cid: str, n: int, name: str, args: dict) -> tuple[str, str, b
         return f"▶ 运行测试：第 1–{n} 关 {verdict}", out[-4000:], False
     if name == "diff_since_pass":
         k = next((k for k in range(n, 0, -1) if tag_exists(c, k)), None)
-        ref, what = (f"stage-{k}", f"第 {k} 关通过时") if k else (git(c, "rev-list", "--max-parents=0", "HEAD").split()[0], "起始代码")
+        ref, what = (tag(c, k), f"第 {k} 关通过时") if k else (f"{cid}/start", "起始代码")
         return f"± 对比{what}的改动", git(c, "diff", ref, "--", "app")[:8000] or "没有改动", False
     if name == "peek_solution":
         sol = stage_info(cid, n)[4]
@@ -788,3 +805,203 @@ async def complete(req: Request):
         return {"text": ""}
     lines = [ln for ln in text.split("\n") if not ln.strip().startswith("```")]
     return {"text": lines[0] if lines else ""}
+
+
+# ---------------------------------------------------------------- sync
+# All your data is one git repo (data/). Sync = commit → push snapshot tags → fetch → merge → push.
+# Anything going wrong just leaves the data on this device; sync.json says why.
+
+SYNC_LOCK = threading.Lock()
+
+
+def g(*args) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=DATA, capture_output=True, text=True)
+
+
+def init_data():
+    if not (DATA / ".git").exists():
+        DATA.mkdir(parents=True, exist_ok=True)
+        (DATA / ".gitignore").write_text("__pycache__/\n*.pyc\n.venv/\ncourses/*/.study/last_test.txt\n")
+        (DATA / ".gitattributes").write_text("memory/*.md merge=union\ncourses/*/.study/notes.md merge=union\n")
+        g("init", "-q", "-b", "main")
+        if g("config", "user.email").returncode:  # a new device without a git identity
+            g("config", "user.name", "Coding Study")
+            g("config", "user.email", "coding-study@localhost")
+        g("add", "-A")
+        g("commit", "-q", "-m", "Start")
+    # Old layout still there (it's renamed to *.old once imported). The real data folder only, never a test's.
+    if DATA == HOME / "data" and any((HOME / d).exists() for d in ("courses", "memory")):
+        import_legacy(HOME)
+
+
+def import_legacy(old: Path):
+    """Before sync, each course was its own git repo in ~/coding-study/courses and memory lived in
+    ~/coding-study/memory. Bring them in once, passed-stage snapshots included. The old folders are
+    renamed to *.old, never deleted."""
+    for f in sorted((old / "courses").glob("*/.study/course.json")):
+        src, cid = f.parent.parent, f.parent.parent.name
+        dst = DATA / "courses" / cid
+        tags = sorted((t for t in run("git", "tag", cwd=src).split() if re.fullmatch(r"stage-\d+", t)), key=lambda t: int(t[6:]))
+        root = run("git", "rev-list", "--max-parents=0", "HEAD", cwd=src).split()[0]
+        for ref, name in [(root, f"{cid}/start")] + [(t, f"{cid}/{t}") for t in tags]:
+            shutil.rmtree(dst, ignore_errors=True)
+            dst.mkdir(parents=True)
+            archive = subprocess.Popen(["git", "archive", ref], cwd=src, stdout=subprocess.PIPE)
+            subprocess.run(["tar", "-x", "-C", str(dst)], stdin=archive.stdout, check=True)
+            archive.wait()
+            g("add", "-A", "--", f"courses/{cid}")
+            g("commit", "-q", "--allow-empty", "-m", f"Import {name}")
+            g("tag", "-f", name)
+        shutil.rmtree(dst)  # now the current state, your notes and chats included
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__"))
+        gi = dst / ".gitignore"
+        if gi.exists():
+            gi.write_text("".join(ln for ln in gi.read_text().splitlines(keepends=True) if ln.strip() != ".study/"))
+    if (old / "memory" / "profile.md").exists():
+        (DATA / "memory").mkdir(exist_ok=True)
+        shutil.copy(old / "memory" / "profile.md", DATA / "memory" / "profile.md")
+    if CONFIG == old / "config.json":
+        write_settings(settings())  # shared settings move to data/settings.json
+    g("add", "-A")
+    if g("diff", "--cached", "--quiet").returncode:
+        g("commit", "-q", "-m", "Import data from the old layout")
+    for name in ("courses", "memory"):
+        if (old / name).exists():
+            (old / name).rename(old / f"{name}.old")
+
+
+def sync_status(ok: bool, message: str) -> dict:
+    st = {"ok": ok, "message": message, "time": datetime.now().isoformat(timespec="seconds")}
+    write_json(SYNC_STATUS, st)
+    return st
+
+
+class SyncError(Exception):
+    pass
+
+
+def connect_remote():
+    """Point data/ at the sync repo. sync_repo = a git URL (any host), or a GitHub repo name
+    (created private with gh if missing); empty = coding-study-data on your GitHub account."""
+    init_data()
+    repo = settings()["sync_repo"].strip() or "coding-study-data"
+    if "://" in repo or repo.startswith("git@"):
+        url = repo
+    else:
+        if not shutil.which("gh"):
+            raise SyncError("没有 gh 命令：填一个完整的 git 仓库地址，或者先装 gh 并登录")
+        view = lambda: subprocess.run(["gh", "repo", "view", repo, "--json", "url", "-q", ".url"], capture_output=True, text=True)  # noqa: E731
+        r = view()
+        if r.returncode:
+            made = subprocess.run(["gh", "repo", "create", repo, "--private"], capture_output=True, text=True)
+            if made.returncode:
+                raise SyncError(f"连不上 GitHub（gh 登录了吗？在终端运行 gh auth login）：{made.stderr.strip()[:200]}")
+            r = view()
+        url = r.stdout.strip()
+        subprocess.run(["gh", "auth", "setup-git"], capture_output=True)
+    g("remote", "remove", "origin")
+    g("remote", "add", "origin", url)
+
+
+def merge_json(name: str, ours, theirs):
+    if name == "progress.json":
+        return {"passed": sorted(set(ours.get("passed", [])) | set(theirs.get("passed", [])))}
+    if name == "hints.json":
+        return {k: max(ours.get(k, 0), theirs.get(k, 0)) for k in {**ours, **theirs}}
+    if isinstance(ours, list) and isinstance(theirs, list):  # chat: keep every message from both sides
+        if ours[:len(theirs)] == theirs:
+            return ours
+        if theirs[:len(ours)] == ours:
+            return theirs
+        return theirs + [m for m in ours if m not in theirs]
+    return theirs
+
+
+def resolve(path: str) -> tuple[str, str] | None:
+    """Settle one conflicted file. Code keeps both versions; returns a note for the student then."""
+    ours, theirs, f = g("show", f":2:{path}"), g("show", f":3:{path}"), DATA / path
+    if ours.returncode or theirs.returncode:  # deleted on one side: keep whatever still exists
+        keep = theirs if ours.returncode else ours
+        if keep.returncode:
+            g("rm", "-q", "--", path)
+        else:
+            f.write_text(keep.stdout)
+            g("add", "--", path)
+        return None
+    note = None
+    if "/app/" in path:  # your code: this device's version stays, the other one is saved next to it
+        other = f.with_name(f"{f.stem}.other-device{f.suffix}")
+        f.write_text(ours.stdout)
+        other.write_text(theirs.stdout)
+        g("add", "--", path, str(other.relative_to(DATA)))
+        course = DATA / "courses" / Path(path).parts[1]
+        note = (Path(path).parts[1], f"⚠ 另一台电脑上的 {f.relative_to(course)} 和这里的不一样。这里的版本留在原处，"
+                f"另一台的存成了 {other.relative_to(course)}。对比一下，把不要的那个删掉。")
+    elif path.endswith(".json"):
+        f.write_text(json.dumps(merge_json(f.name, json.loads(ours.stdout), json.loads(theirs.stdout)), ensure_ascii=False, indent=2))
+        g("add", "--", path)
+    else:  # guides, shared settings, …: take the other device's version
+        f.write_text(theirs.stdout)
+        g("add", "--", path)
+    return note
+
+
+def sync() -> dict:
+    with SYNC_LOCK:
+        try:
+            init_data()
+            g("add", "-A")
+            if g("diff", "--cached", "--quiet").returncode:
+                g("commit", "-q", "-m", f"同步：{socket.gethostname()}")
+            if g("remote", "get-url", "origin").returncode:
+                return sync_status(False, "只存在本机：还没有连接同步仓库")
+            g("push", "-q", "--force", "origin", "refs/tags/*")  # snapshots: this device's latest wins
+            fetched = g("fetch", "-q", "--force", "--tags", "origin")
+            if fetched.returncode:
+                return sync_status(False, f"连不上同步仓库，先存在本机：{fetched.stderr.strip()[:200]}")
+            notes = []
+            if not g("rev-parse", "-q", "--verify", "origin/main").returncode:
+                merged = g("merge", "-q", "--no-edit", "--allow-unrelated-histories", "origin/main")
+                if merged.returncode:
+                    conflicted = [p for p in g("diff", "--name-only", "-z", "--diff-filter=U").stdout.split("\0") if p]
+                    if not conflicted:
+                        g("merge", "--abort")
+                        return sync_status(False, f"合并失败，先存在本机：{merged.stderr.strip()[:200]}")
+                    notes = [n for p in conflicted if (n := resolve(p))]
+                    g("commit", "-q", "--no-edit")
+            for cid, text in notes:  # tell the student in the chat of the stage they're on
+                cur = next((s["n"] for s in stages(cid) if s["status"] == "cur"), len(stages(cid)))
+                chat = DATA / "courses" / cid / ".study" / "chat" / f"{cur}.json"
+                write_json(chat, read_json(chat, []) + [{"role": "note", "content": text}])
+            if notes:
+                g("add", "-A")
+                g("commit", "-q", "-m", "同步：两边都改过的代码都保留了")
+            pushed = g("push", "-q", "-u", "origin", "main")
+            if pushed.returncode:
+                return sync_status(False, f"推送失败，先存在本机：{pushed.stderr.strip()[:200]}")
+            return sync_status(True, "已同步" + (f"，有 {len(notes)} 个文件两边都改过，两份都留着" if notes else ""))
+        except Exception as e:  # never lose data over a sync problem
+            return sync_status(False, f"同步出错，数据还在本机：{str(e)[:200]}")
+
+
+@app.get("/api/sync")
+def get_sync():
+    remote = g("remote", "get-url", "origin") if (DATA / ".git").exists() else None
+    return {**read_json(SYNC_STATUS, {"ok": False, "message": "还没有同步过", "time": ""}),
+            "remote": remote.stdout.strip() if remote and not remote.returncode else ""}
+
+
+@app.post("/api/sync")
+async def sync_now():
+    await asyncio.to_thread(sync)
+    return get_sync()
+
+
+@app.post("/api/sync/connect")
+async def sync_connect():
+    try:
+        await asyncio.to_thread(connect_remote)
+    except SyncError as e:
+        sync_status(False, f"只存在本机：{e}")
+        return get_sync()
+    return await sync_now()

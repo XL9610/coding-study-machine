@@ -9,11 +9,15 @@ import app as backend
 
 tmp = Path(tempfile.mkdtemp())
 backend.CONFIG = tmp / "config.json"  # keep the real config and memory untouched; course cache is shared
-backend.PROFILE = tmp / "memory" / "profile.md"
+backend.DATA = tmp / "data"
+backend.SYNC_STATUS = tmp / "sync.json"
 c = TestClient(backend.app)
 
 # settings: key is stored but only shown masked, masked value never overwrites it
-c.put("/api/settings", json={"courses_dir": str(tmp / "courses"), "api_key": "sk-test-123456789"})
+c.put("/api/settings", json={"api_key": "sk-test-123456789", "theme": "light"})
+assert "api_key" not in json.loads((backend.DATA / "settings.json").read_text())  # key stays on this device
+assert json.loads((backend.DATA / "settings.json").read_text())["theme"] == "light"
+assert set(json.loads(backend.CONFIG.read_text())) == backend.LOCAL
 s = c.get("/api/settings").json()
 assert s["api_key_masked"] == "sk-…6789" and "api_key" not in s, s
 c.put("/api/settings", json={"api_key": s["api_key_masked"]})
@@ -126,7 +130,7 @@ assert steps == ["📄 读取 app/main.py", "📝 已记住：喜欢先看例子
 assert "".join(e.get("t", "") for e in ev) == "我先看看你的代码。提示：看看 sys.argv。", ev
 tool_msgs = [m for m in seen[-1]["messages"] if m["role"] == "tool"]  # the model observed both results
 assert "def main" in tool_msgs[0]["content"] and tool_msgs[1]["content"] == "已记录", tool_msgs
-assert backend.PROFILE.read_text().strip() == "- 喜欢先看例子"
+assert backend.profile_path().read_text().strip() == "- 喜欢先看例子"
 saved = c.get(f"/api/courses/{cid}/stages/2/chat").json()
 last = saved["messages"][-1]
 assert [list(p) for p in last["parts"]] == [["t"], ["step", "detail", "memory"], ["step", "detail", "memory"], ["t"]], last
@@ -148,11 +152,51 @@ c.put("/api/settings", json={"chat_model": "a-model"})
 # stage notes after passing: course notes + one profile fact, announced in the chat; only once per stage
 said = c.post(f"/api/courses/{cid}/stages/1/notes").json()["notes"]
 assert said == ["📝 已记下第 1 关的学习笔记", "📝 已记住：喜欢先看例子"], said
-assert "## 第 1 关" in (tmp / "courses" / cid / ".study" / "notes.md").read_text()
+assert "## 第 1 关" in (backend.DATA / "courses" / cid / ".study" / "notes.md").read_text()
 assert c.post(f"/api/courses/{cid}/stages/1/notes").json()["notes"] == []
 mem = c.get("/api/memory").json()
 assert mem["courses"][0]["id"] == cid and "学会了" in mem["courses"][0]["notes"], mem
 c.put("/api/memory", json={"profile": "- 改过的"})
 assert c.get("/api/memory").json()["profile"] == "- 改过的"
+
+# ---- sync between two devices through a bare repo standing in for GitHub
+import subprocess  # noqa: E402
+remote = tmp / "remote.git"
+subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+dev_a, dev_b = backend.DATA, tmp / "data-b"
+assert backend.sync()["message"].startswith("只存在本机")  # not connected yet: local fallback, nothing lost
+c.put("/api/settings", json={"sync_repo": f"file://{remote}"})
+assert c.post("/api/sync/connect").json()["ok"] is True
+backend.DATA = dev_b  # a second device, same account
+assert backend.sync()["message"].startswith("只存在本机")
+backend.connect_remote()
+assert backend.sync()["ok"] is True
+assert c.get(f"/api/courses/{cid}/stages").json()[0]["status"] == "pass"  # progress came over
+assert c.get(f"/api/courses/{cid}/stages/1/snapshot").json()["app/main.py"] == solved  # snapshot tag too
+assert backend.profile_path().read_text().strip() == "- 改过的"  # memory too
+# both devices change the code and chat of the same stage
+main_rel = f"courses/{cid}/app/main.py"
+(dev_b / main_rel).write_text("# from B\n")
+chat2 = f"courses/{cid}/.study/chat/2.json"
+b_chat = json.loads((dev_b / chat2).read_text()) + [{"role": "user", "content": "B 的问题"}]
+(dev_b / chat2).write_text(json.dumps(b_chat, ensure_ascii=False))
+assert backend.sync()["ok"]
+backend.DATA = dev_a
+(dev_a / main_rel).write_text("# from A\n")
+a_chat = json.loads((dev_a / chat2).read_text()) + [{"role": "user", "content": "A 的问题"}]
+(dev_a / chat2).write_text(json.dumps(a_chat, ensure_ascii=False))
+r = backend.sync()
+assert r["ok"] and "两份都留着" in r["message"], r
+assert (dev_a / main_rel).read_text() == "# from A\n"  # this device's code stays
+assert (dev_a / f"courses/{cid}/app/main.other-device.py").read_text() == "# from B\n"  # the other one is kept
+merged = [m["content"] for m in json.loads((dev_a / chat2).read_text())]
+assert "A 的问题" in merged and "B 的问题" in merged, merged  # chat from both devices
+assert any("另一台电脑上的 app/main.py" in m["content"] for m in json.loads((dev_a / f"courses/{cid}/.study/chat/2.json").read_text())
+           if m["role"] == "note")  # stage 2 is the current one: told there
+backend.DATA = dev_b
+assert backend.sync()["ok"] and (dev_b / f"courses/{cid}/app/main.other-device.py").exists()
+c.put("/api/settings", json={"sync_repo": f"file://{tmp}/nope.git"})
+backend.connect_remote()
+assert backend.sync()["message"].startswith("连不上同步仓库")  # broken remote: local fallback
 
 print("all checks passed")

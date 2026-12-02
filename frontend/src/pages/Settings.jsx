@@ -32,11 +32,14 @@ export default function Settings({ settings, onChange }) {
   const [providers, setProviders] = useState([])
   const [models, setModels] = useState([])
   const [memory, setMemory] = useState(null)
+  const [sync, setSync] = useState(null)
+  const [syncing, setSyncing] = useState(false)
 
   useEffect(() => { if (settings && !form) setForm(settings) }, [settings])
   useEffect(() => {
     api('/providers').then(setProviders)
     api('/memory').then(setMemory)
+    api('/sync').then(setSync)
   }, [])
   useEffect(() => { if (settings?.api_key_masked) api('/models').then(setModels).catch(() => {}) }, [settings?.base_url, settings?.api_key_masked])
   useEffect(() => {
@@ -77,6 +80,15 @@ export default function Settings({ settings, onChange }) {
       setKey(''); onChange(r.settings); setForm({ ...form, ...r.settings }); setModels(r.models)
       await test(`${r.provider} · ${r.models.length} 个模型`)
     } catch (e) { setConn({ state: 'fail', error: e.message }) }
+  }
+
+  // Connect (or reconnect after changing the repo) / sync now. Failing leaves everything on this device.
+  async function runSync(path) {
+    setSyncing(true)
+    if (form.sync_repo !== settings.sync_repo) await save({ sync_repo: form.sync_repo })
+    setSync(await api(path, { method: 'POST' }).catch((e) => ({ ok: false, message: e.message, time: '' })))
+    setSyncing(false)
+    api('/memory').then(setMemory)
   }
 
   const saveMemory = (body) => api('/memory', { method: 'PUT', body }).then(setMemory).then(() => setSaved('Saved'), (e) => setSaved(`Not saved: ${e.message}`))
@@ -127,6 +139,23 @@ export default function Settings({ settings, onChange }) {
       <Note label="自定义指令（AI 每次回答都会照做）" value={form.custom_instructions || ''} placeholder="比如：多举生活中的例子；回答尽量短。"
         onSave={(v) => { setForm({ ...form, custom_instructions: v }); save({ custom_instructions: v }) }} />
 
+      <h2>Sync <span className="sm" style={{ fontWeight: 400 }}>· 代码、进度、聊天、记忆、设置（API Key 除外）</span></h2>
+      <div className="row"><label htmlFor="repo">同步仓库</label>
+        <input id="repo" className="in" placeholder="coding-study-data" value={form.sync_repo ?? ''}
+          title="留空 = 用 gh 在你的 GitHub 上建一个叫 coding-study-data 的私有仓库。也可以填别的仓库名，或任意 git 地址（https://… 或 git@…）。"
+          onChange={(e) => setForm({ ...form, sync_repo: e.target.value })} /></div>
+      {sync && (
+        <div className="row">
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <span className={sync.ok ? 'ok' : 'sm'}>{syncing ? '同步中…' : `${sync.ok ? '✓ ' : ''}${sync.message}`}</span>
+            {sync.time && !syncing && <span className="sm"> · {sync.time.replace('T', ' ')}</span>}
+            {sync.remote && <div className="sm mono" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis' }}>{sync.remote}</div>}
+          </div>
+          <button className="btn-line" disabled={syncing} onClick={() => runSync(sync.remote && form.sync_repo === settings.sync_repo ? '/sync' : '/sync/connect')}
+            title="打开客户端时会自动拉取，过关和关闭窗口时会自动推送">{sync.remote && form.sync_repo === settings.sync_repo ? '立即同步' : '连接'}</button>
+        </div>
+      )}
+
       <h2>Memory <span className="sm" style={{ fontWeight: 400 }}>· AI 记住的东西，可以直接改</span></h2>
       {memory && <>
         <Note label="关于你（所有课程共用）" value={memory.profile} placeholder="还没有。AI 发现有用的事实，或者你说“记住……”时会写在这里。"
@@ -138,7 +167,6 @@ export default function Settings({ settings, onChange }) {
       </>}
 
       <h2>Learning</h2>
-      <div className="row"><label htmlFor="dir">Courses folder</label><input id="dir" className="in" {...field('courses_dir')} /></div>
       <div className="row"><span className="l">Difficulty</span>
         <Segs options={[['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']]} value={form.difficulty} onPick={pick('difficulty')} /></div>
       <div className="row"><span className="l">Guide language</span>

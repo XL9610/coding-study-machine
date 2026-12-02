@@ -14,15 +14,17 @@ import app as backend
 
 ROOT = Path(__file__).parent.parent
 tmp = Path(tempfile.mkdtemp())
-backend.courses_dir = lambda: tmp / "courses"
-backend.PROFILE = tmp / "memory" / "profile.md"
+real_settings = backend.read_json(backend.DATA / "settings.json", {})  # your models etc.
+backend.DATA = tmp / "data"
+backend.SYNC_STATUS = tmp / "sync.json"
+backend.write_json(backend.DATA / "settings.json", real_settings)
 c = TestClient(backend.app).__enter__()  # one event loop for the whole run (judge calls run on it too)
 s = backend.settings()
 if not s["api_key"] or not s["chat_model"]:
     sys.exit("先在设置页配置 AI")
 
 cid = c.post("/api/courses/import", json={"repo_url": "github.com/codecrafters-io/build-your-own-tokenizer"}).json()["id"]
-cdir = tmp / "courses" / cid
+cdir = backend.DATA / "courses" / cid
 starter = (cdir / "app" / "main.py").read_text()
 stage1 = (backend.CACHE / "build-your-own-tokenizer" / "solutions/python/01-kx8/code/app/main.py").read_text()
 cases = yaml.safe_load((ROOT / "evals" / "cases.yml").read_text())
@@ -34,7 +36,7 @@ for case in cases:
         continue
     shutil.rmtree(cdir / ".study" / "chat", ignore_errors=True)
     (cdir / ".study" / "last_test.txt").unlink(missing_ok=True)
-    backend.PROFILE.unlink(missing_ok=True)
+    backend.profile_path().unlink(missing_ok=True)
     backend.write_json(cdir / ".study" / "hints.json", {str(case["stage"]): case.get("hint_before", 0)})
     code = {"starter": starter, "stage1": stage1}.get(case.get("code", "starter"), case.get("code"))
     (cdir / "app" / "main.py").write_text(code)

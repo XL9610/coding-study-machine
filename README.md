@@ -20,11 +20,21 @@ git clone https://github.com/XL9610/coding-study-machine ~/coding-study/app && ~
 
 客户端窗口的代码在 `desktop/main.js`。
 
+## 跨设备同步
+
+你的代码、进度、聊天、记忆和设置（API Key 除外）都在 `~/coding-study/data/`，它是一个 git 仓库：
+
+- 打开客户端时自动拉取，过关和关闭窗口时自动推送。设置页的 Sync 区域可以看到上次同步的结果，也能手动“立即同步”。
+- 同步仓库在设置页填：留空 = 用 `gh` 在你的 GitHub 上建一个私有仓库 `coding-study-data`；也可以填别的仓库名，或者任意 git 地址。
+- 连不上（没设置、没网、没登录）就只存在本机，不影响使用。
+- 两台电脑都改了同一份代码时，这台的留在原处，另一台的存成 `xxx.other-device.py`，聊天里会提示你；聊天记录和笔记会合并。
+- 新电脑：运行上面的安装命令，它会问你要不要登录 GitHub，登录后自动把数据拉下来。
+
 ## AI 导师怎么工作
 
 - **ReAct 循环**：AI 先想，再调用工具（读文件、跑测试、看改动、偷看官方答案、记住），看结果再想……最多 8 次工具调用后回答。用过的工具在聊天里显示成灰字，点开能看细节。模型不支持工具时，自动退回“把代码直接塞进提示词”的方式。
 - **提示分级**：Hint 按钮每按一次升一级：方向 → 位置 → 伪代码 → 关键片段。每关单独计数。
-- **记忆**：`~/coding-study/memory/profile.md`（关于你，所有课共用）+ 每门课的 `.study/notes.md`（每过一关自动写）+ 长对话自动总结。都能在设置页直接改。
+- **记忆**：`data/memory/profile.md`（关于你，所有课共用）+ 每门课的 `.study/notes.md`（每过一关自动写）+ 长对话自动总结。都能在设置页直接改。
 - **调教**：所有提示词在 `prompts/`，改了立刻生效。设置页的“自定义指令”会加进每次对话。
 
 ## 检查
@@ -42,6 +52,6 @@ git clone https://github.com/XL9610/coding-study-machine ~/coding-study/app && ~
 - `backend/app.py`：全部后端逻辑
 - `frontend/src/`：React + Monaco 前端，页面在 `pages/`
 - `docs/`：设计稿和前端需求
-- `~/coding-study/config.json`：设置（含 API Key，不在仓库里）
-- `~/coding-study/courses/<课程>/`：你写的代码，每门课是一个 git 仓库，每通过一关打一个 `stage-N` 标签
+- `~/coding-study/config.json`：只属于这台电脑的设置（接口地址、API Key、同步仓库）
+- `~/coding-study/data/`：你的全部学习数据（同步的 git 仓库）；每通过一关打一个 `<课程>/stage-N` 标签
 - `~/coding-study/cache/`：下载的课程和测试器
