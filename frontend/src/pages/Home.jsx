@@ -3,16 +3,25 @@ import { api, go, pad, DIFF } from '../api.js'
 import { Gear } from '../icons.jsx'
 
 const SUGGESTED = 'github.com/codecrafters-io/build-your-own-tokenizer'
+// ponytail: hand-picked CodeCrafters courses with a Python starter (checked 2026-12-02); any other URL can still be typed in.
+const CATALOG = [
+  ['tokenizer', 'Tokenizer · AI'], ['inference-engine', 'Inference Engine · AI'], ['claude-code', 'Claude Code · AI (beta)'],
+  ['redis', 'Redis'], ['shell', 'Shell'], ['http-server', 'HTTP Server'], ['grep', 'grep'], ['sqlite', 'SQLite'],
+  ['git', 'Git'], ['interpreter', 'Interpreter'], ['kafka', 'Kafka'], ['dns-server', 'DNS Server'],
+  ['bittorrent', 'BitTorrent'], ['firewall', 'Firewall (early access)'], ['docker', 'Docker (deprecated)'],
+]
+const repoUrl = (slug) => `github.com/codecrafters-io/build-your-own-${slug}`
 
-function ImportDialog({ onClose }) {
-  const [url, setUrl] = useState('')
+function ImportDialog({ onClose, imported }) {
+  const [url, setUrl] = useState(SUGGESTED)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const input = useRef()
-  useEffect(() => input.current.focus(), [])
+  useEffect(() => input.current.select(), [])
 
   async function submit() {
-    if (busy || !url.trim()) return
+    if (busy) return
+    if (!url.trim()) return setError('请输入仓库地址，例如 ' + SUGGESTED)
     setBusy(true); setError('')
     try {
       const { id } = await api('/courses/import', { method: 'POST', body: { repo_url: url } })
@@ -24,8 +33,13 @@ function ImportDialog({ onClose }) {
     <div className="modal-bg" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <div role="dialog" aria-label="Import course" className="modal" style={{ width: 440 }}
         onKeyDown={(e) => { if (e.key === 'Escape' && !busy) onClose(); if (e.key === 'Enter') submit() }}>
-        <label htmlFor="repo" style={{ display: 'block', fontSize: 15, fontWeight: 600, marginBottom: 16 }}>Import from GitHub</label>
-        <input id="repo" ref={input} className="mono" placeholder={SUGGESTED} value={url} onChange={(e) => setUrl(e.target.value)}
+        <label htmlFor="catalog" style={{ display: 'block', fontSize: 15, fontWeight: 600, marginBottom: 16 }}>Import from GitHub</label>
+        <select id="catalog" value={CATALOG.find(([s]) => repoUrl(s) === url.trim())?.[0] || ''} onChange={(e) => setUrl(e.target.value ? repoUrl(e.target.value) : '')}
+          style={{ width: '100%', height: 38, padding: '0 8px', marginBottom: 8, borderRadius: 8, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--tx)', fontSize: 13 }}>
+          {CATALOG.map(([s, label]) => <option key={s} value={s}>{label}{imported.includes(s) ? ' ✓ 已导入' : ''}</option>)}
+          <option value="">其他地址（在下面填写）</option>
+        </select>
+        <input id="repo" aria-label="Repository URL" ref={input} className="mono" placeholder={SUGGESTED} value={url} onChange={(e) => setUrl(e.target.value)}
           style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid var(--line)', background: 'transparent', color: 'var(--tx)', fontSize: 13, outline: 0 }} />
         {busy && <div className="sm" style={{ marginTop: 10 }}>Cloning and building the tester… (first time can take a minute)</div>}
         {error && <div className="sm bad" style={{ marginTop: 10, whiteSpace: 'pre-wrap' }}>{error}</div>}
@@ -118,7 +132,7 @@ export default function Home() {
         </>
       )}
 
-      {importing && <ImportDialog onClose={() => setImporting(false)} />}
+      {importing && <ImportDialog onClose={() => setImporting(false)} imported={(courses || []).map((c) => c.id)} />}
     </div>
   )
 }
