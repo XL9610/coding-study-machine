@@ -7,6 +7,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:  # a newer push supersedes a running check (stable only moves forward)
+  group: check
+  cancel-in-progress: true
 jobs:
   check:
     runs-on: ubuntu-latest
