@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 sync() { (cd backend && timeout 60 uv run --quiet python -c 'import app; print("sync:", app.sync()["message"])') || true; }
 
 if [ "${1:-}" = stop ]; then pkill -f 'vite --strictPort' || true; pkill -f 'uvicorn app:app' || true; sync; exit 0; fi
-curl -s -o /dev/null "$URL" && { echo "Already running: $URL"; exit 0; }
+if [ "${1:-}" != install ] && curl -s -o /dev/null "$URL"; then echo "Already running: $URL"; exit 0; fi
 
 # Missing tools go into ~/.local (no sudo, shell config untouched).
 mkdir -p ~/.local/bin
