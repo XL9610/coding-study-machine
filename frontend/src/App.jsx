@@ -1,0 +1,42 @@
+import { useEffect, useState } from 'react'
+import { api } from './api.js'
+import Home from './pages/Home.jsx'
+import Start from './pages/Start.jsx'
+import Settings from './pages/Settings.jsx'
+import Workspace from './pages/Workspace.jsx'
+
+// Routes: #/  #/start/<id>  #/course/<id>  #/settings
+const parse = () => location.hash.replace(/^#\/?/, '').split('/')
+
+function useTheme(pref) {
+  const query = matchMedia('(prefers-color-scheme: light)')
+  const [systemLight, setSystemLight] = useState(query.matches)
+  useEffect(() => {
+    const f = (e) => setSystemLight(e.matches)
+    query.addEventListener('change', f)
+    return () => query.removeEventListener('change', f)
+  }, [])
+  return pref === 'system' ? (systemLight ? 'light' : 'dark') : pref || 'dark'
+}
+
+export default function App() {
+  const [[page, id], setRoute] = useState(parse())
+  const [settings, setSettings] = useState(null)
+  const theme = useTheme(settings?.theme)
+
+  useEffect(() => {
+    const f = () => setRoute(parse())
+    addEventListener('hashchange', f)
+    return () => removeEventListener('hashchange', f)
+  }, [])
+  useEffect(() => { api('/settings').then(setSettings) }, [])
+
+  return (
+    <div className="app" data-theme={theme}>
+      {page === 'course' ? <Workspace key={id} id={id} settings={settings} theme={theme} />
+        : page === 'start' ? <Start id={id} settings={settings} />
+        : page === 'settings' ? <Settings settings={settings} onChange={setSettings} />
+        : <Home />}
+    </div>
+  )
+}

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.app{--bg:#0B0C0E;--raise:#16181C;--line:#202329;--tx:#EDEEF0;--mut:#8B9099;--acc:#C8F250;--hi:#C8F250;--onhi:#0B0C0E;--bad:#F2766B}
+.app[data-theme=light]{--bg:#FFFFFF;--raise:#F3F4F5;--line:#E4E6E9;--tx:#111315;--mut:#5F656E;--acc:#3F6B00;--hi:#C8F250;--onhi:#111315;--bad:#C0352B}
+.app *{box-sizing:border-box}
+.app button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+.app a{color:inherit;text-decoration:none}
+.sm{font-size:12px;color:var(--mut)}
+.row{display:flex;align-items:center;gap:16px;min-height:56px;padding:8px 0;border-top:1px solid var(--line)}.row>label,.row>.l{flex:0 0 140px;color:var(--mut)}
+.in{flex:1;min-width:0;height:36px;padding:0 12px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--tx);font:13px 'JetBrains Mono',monospace;outline:0;text-align:right}.in:hover{background:var(--raise)}.in:focus{border-color:var(--line);background:var(--raise)}
+.segs{display:flex;padding:3px;border-radius:9px;background:var(--raise);margin-left:auto}
+.segs button{height:28px;padding:0 12px;border-radius:6px;color:var(--mut)}.segs button[aria-pressed=true]{background:var(--bg);color:var(--tx);font-weight:500;box-shadow:0 0 0 1px var(--line)}
+h2{margin:48px 0 12px;font-size:13px;font-weight:600}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</helmet>
+<div class="app" data-theme="{{theme}}" style="min-height: 100vh; background: var(--bg); color: var(--tx); font: 13px/1.5 Inter, 'Noto Sans SC', system-ui, sans-serif">
+<div style="max-width: 600px; margin: 0 auto; padding: 0 24px 80px">
+<header style="height: 64px; display: flex; align-items: center; gap: 12px">
+<a href="Home.dc.html" title="Back (Esc)" aria-label="Back" style="width: 28px; height: 28px; margin-left: -6px; display: inline-flex; align-items: center; justify-content: center; color: var(--mut)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></a>
+<h1 style="margin: 0; font-size: 14px; font-weight: 600">Settings</h1>
+<div style="flex: 1"></div>
+<span class="sm">Saved</span>
+</header>
+
+<h2 style="margin-top: 32px">AI</h2>
+<div class="row"><label for="url">Endpoint</label><input id="url" class="in" value="https://api.openai.com/v1"></div>
+<div class="row"><label for="key">API key</label><input id="key" class="in" type="{{keyType}}" value="sk-proj-0000000000000000" autocomplete="off"><button onClick="{{toggleKey}}" class="sm" title="Show / hide key">{{keyLabel}}</button></div>
+<div class="row"><label for="chat">Chat model</label><input id="chat" class="in" placeholder="[model name]"></div>
+<div class="row"><label for="comp">Completion model</label><input id="comp" class="in" placeholder="Same as chat"></div>
+<div class="row"><div style="flex: 1; display: flex; align-items: center; gap: 10px">
+<sc-if value="{{tLoading}}" hint-placeholder-val="{{false}}"><span class="sm" style="display: inline-flex; align-items: center; gap: 8px"><span style="width: 12px; height: 12px; border-radius: 6px; border: 1.5px solid var(--line); border-top-color: var(--tx); animation: spin .7s linear infinite"></span>Connecting…</span></sc-if>
+<sc-if value="{{tOk}}" hint-placeholder-val="{{false}}"><span style="color: var(--acc)">✓ Connected</span></sc-if>
+<sc-if value="{{tFail}}" hint-placeholder-val="{{false}}"><span style="color: var(--bad)">✕ 401 · Invalid API key</span></sc-if>
+</div><button onClick="{{test}}" title="Test connection (Ctrl+T)" style="height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); font-weight: 500">Test connection</button></div>
+
+<h2>Learning</h2>
+<div class="row"><label for="dir">Courses folder</label><input id="dir" class="in" value="~/coding-study/courses"></div>
+<div class="row"><span class="l">Difficulty</span><div class="segs"><sc-for list="{{levels}}" as="o" hint-placeholder-count="3"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for></div></div>
+<div class="row"><span class="l">Guide language</span><div class="segs"><sc-for list="{{langs}}" as="o" hint-placeholder-count="2"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for></div></div>
+
+<h2>Appearance</h2>
+<div class="row"><span class="l">Theme</span><div class="segs"><sc-for list="{{themes}}" as="o" hint-placeholder-count="3"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for></div></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { level: 1, lang: 0, themeI: 1, showKey: false, t: 'idle' }; }
+  renderVals() {
+    const s = this.state;
+    const mk = (key, labels) => labels.map((label, i) => ({ label, on: s[key] === i, pick: () => this.setState({ [key]: i }) }));
+    return {
+      theme: s.themeI === 0 ? 'light' : 'dark',
+      levels: mk('level', ['Easy', 'Medium', 'Hard']),
+      langs: mk('lang', ['中文', 'English']),
+      themes: mk('themeI', ['Light', 'Dark', 'System']),
+      keyType: s.showKey ? 'text' : 'password', keyLabel: s.showKey ? 'Hide' : 'Show',
+      toggleKey: () => this.setState({ showKey: !s.showKey }),
+      tLoading: s.t === 'loading', tOk: s.t === 'ok', tFail: s.t === 'fail',
+      test: () => { const next = this.last === 'ok' ? 'fail' : 'ok'; this.last = next; this.setState({ t: 'loading' }); setTimeout(() => this.setState({ t: next }), 1400); }
+    };
+  }
+}
+</script>
+</body>
+</html>

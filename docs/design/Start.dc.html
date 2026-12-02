@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Start course</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.app{--bg:#0B0C0E;--raise:#16181C;--line:#202329;--tx:#EDEEF0;--mut:#8B9099;--hi:#C8F250;--onhi:#0B0C0E}
+.app[data-theme=light]{--bg:#FFFFFF;--raise:#F3F4F5;--line:#E4E6E9;--tx:#111315;--mut:#5F656E;--hi:#C8F250;--onhi:#111315}
+.app *{box-sizing:border-box}
+.app button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+.app a{color:inherit;text-decoration:none}
+.sm{font-size:12px;color:var(--mut)}
+.segs{display:flex;padding:3px;border-radius:10px;background:var(--raise)}
+.segs button{flex:1;height:34px;border-radius:7px;color:var(--mut)}.segs button[aria-pressed=true]{background:var(--bg);color:var(--tx);font-weight:500;box-shadow:0 0 0 1px var(--line)}
+</style>
+</helmet>
+<div class="app" data-theme="{{theme}}" style="min-height: 100vh; background: var(--bg); color: var(--tx); font: 13px/1.5 Inter, 'Noto Sans SC', system-ui, sans-serif; display: flex; align-items: center; justify-content: center; padding: 48px 24px">
+<div role="dialog" aria-label="Start course" style="width: 420px; max-width: 100%; display: flex; flex-direction: column; gap: 28px">
+
+<div>
+<div class="sm" style="margin-bottom: 6px">AI · Hard · 10 stages</div>
+<h1 style="margin: 0; font-size: 32px; font-weight: 600; letter-spacing: -.8px">Inference Engine</h1>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span class="sm">Goal</span>
+<div class="segs"><sc-for list="{{goals}}" as="o" hint-placeholder-count="3"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for></div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span class="sm">Difficulty</span>
+<div class="segs"><sc-for list="{{levels}}" as="o" hint-placeholder-count="3"><button aria-pressed="{{o.on}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for></div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="focus" class="sm">Focus <span style="opacity: .7">· optional</span></label>
+<input id="focus" placeholder="e.g. KV cache" style="height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--tx); font: inherit; outline: 0">
+</div>
+
+<div style="display: flex; align-items: center; gap: 16px; margin-top: 4px">
+<a href="Main.dc.html" title="Start (Ctrl+Enter)" style="flex: 1; height: 40px; border-radius: 10px; background: var(--hi); color: var(--onhi); font-weight: 600; font-size: 14px; display: inline-flex; align-items: center; justify-content: center">Start</a>
+<a href="Home.dc.html" title="Back (Esc)" class="sm" style="padding: 0 8px">Back</a>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark","section":"Look"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { goal: 1, level: 1 }; }
+  renderVals() {
+    const s = this.state;
+    const mk = (key, labels) => labels.map((label, i) => ({ label, on: s[key] === i, pick: () => this.setState({ [key]: i }) }));
+    return { theme: this.props.theme ?? 'dark', goals: mk('goal', ['Understand', 'Build', 'Interview']), levels: mk('level', ['Easy', 'Medium', 'Hard']) };
+  }
+}
+</script>
+</body>
+</html>

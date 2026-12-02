@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Courses</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.app{--bg:#0B0C0E;--raise:#16181C;--line:#202329;--tx:#EDEEF0;--mut:#8B9099;--acc:#C8F250;--hi:#C8F250;--onhi:#0B0C0E}
+.app[data-theme=light]{--bg:#FFFFFF;--raise:#F3F4F5;--line:#E4E6E9;--tx:#111315;--mut:#5F656E;--acc:#3F6B00;--hi:#C8F250;--onhi:#111315}
+.app *{box-sizing:border-box}
+.app button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+.app a{color:inherit;text-decoration:none}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.sm{font-size:12px;color:var(--mut)}
+.card{transition:background .15s}.card:hover{background:var(--raise)}
+.chip{height:28px;padding:0 10px;border-radius:6px;color:var(--mut)}.chip[aria-pressed=true]{color:var(--tx);background:var(--raise)}
+</style>
+</helmet>
+<div class="app" data-theme="{{theme}}" style="min-height: 100vh; background: var(--bg); color: var(--tx); font: 13px/1.5 Inter, 'Noto Sans SC', system-ui, sans-serif; position: relative">
+<div style="max-width: 1040px; margin: 0 auto; padding: 0 32px 80px">
+
+<header style="height: 64px; display: flex; align-items: center; gap: 8px">
+<span style="font-weight: 600; font-size: 14px">Courses</span>
+<div style="flex: 1"></div>
+<button onClick="{{openImport}}" title="Import from GitHub (Ctrl+I)" style="height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); font-weight: 500">Import</button>
+<a href="Settings.dc.html" title="Settings (Ctrl+,)" aria-label="Settings" style="width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; color: var(--mut)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg></a>
+</header>
+
+<!-- Continue -->
+<a href="Main.dc.html" class="card" title="Continue (Enter)" style="display: flex; align-items: center; flex-wrap: wrap; gap: 16px 32px; margin: 56px 0 72px; padding: 32px; border-radius: 16px; border: 1px solid var(--line)">
+<div style="flex: 1 1 280px">
+<div class="sm" style="margin-bottom: 6px">Redis · 04 / 08</div>
+<div style="font-size: 32px; font-weight: 600; letter-spacing: -.8px; line-height: 1.2">过期时间</div>
+</div>
+<div style="display: flex; gap: 4px" role="img" aria-label="3 of 8 stages passed"><span style="width: 28px; height: 3px; border-radius: 2px; background: var(--acc)"></span><span style="width: 28px; height: 3px; border-radius: 2px; background: var(--acc)"></span><span style="width: 28px; height: 3px; border-radius: 2px; background: var(--acc)"></span><span style="width: 28px; height: 3px; border-radius: 2px; background: var(--tx)"></span><span style="width: 28px; height: 3px; border-radius: 2px; background: var(--line)"></span><span style="width: 28px; height: 3px; border-radius: 2px; background: var(--line)"></span><span style="width: 28px; height: 3px; border-radius: 2px; background: var(--line)"></span><span style="width: 28px; height: 3px; border-radius: 2px; background: var(--line)"></span></div>
+<span style="height: 36px; padding: 0 16px; border-radius: 8px; background: var(--hi); color: var(--onhi); font-weight: 600; display: inline-flex; align-items: center">Continue</span>
+</a>
+
+<div style="display: flex; align-items: center; gap: 2px; margin: 0 -10px 12px">
+<sc-for list="{{cats}}" as="c" hint-placeholder-count="4">
+<button class="chip" aria-pressed="{{c.on}}" onClick="{{c.pick}}">{{c.label}}</button>
+</sc-for>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 16px; overflow: hidden">
+<sc-for list="{{courses}}" as="k" hint-placeholder-count="6">
+<a href="{{k.href}}" class="card" style="display: flex; flex-direction: column; gap: 4px; padding: 24px; min-height: 168px; background: var(--bg)">
+<div style="font-size: 17px; font-weight: 600; letter-spacing: -.2px">{{k.name}}</div>
+<div class="sm">{{k.cat}} · {{k.diff}}</div>
+<div style="flex: 1"></div>
+<div style="display: flex; align-items: center; gap: 12px">
+<div style="flex: 1; height: 3px; border-radius: 2px; background: var(--line)"><div style="height: 3px; border-radius: 2px; width: {{k.pct}}; background: var(--acc)"></div></div>
+<span class="mono sm">{{k.done}}/{{k.total}}</span>
+</div>
+</a>
+</sc-for>
+</div>
+</div>
+
+<sc-if value="{{importOpen}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: flex-start; justify-content: center; padding-top: 160px">
+<div role="dialog" aria-label="Import course" style="width: 440px; max-width: calc(100% - 32px); background: var(--bg); border: 1px solid var(--line); border-radius: 16px; padding: 24px; box-shadow: 0 24px 64px rgba(0,0,0,.5)">
+<label for="repo" style="display: block; font-size: 15px; font-weight: 600; margin-bottom: 16px">Import from GitHub</label>
+<input id="repo" class="mono" placeholder="github.com/owner/repo" style="width: 100%; height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--tx); font-size: 13px; outline: 0">
+<sc-if value="{{importing}}" hint-placeholder-val="{{false}}"><div class="sm" style="margin-top: 10px">Cloning…</div></sc-if>
+<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px">
+<button onClick="{{closeImport}}" title="Cancel (Esc)" class="sm" style="height: 32px; padding: 0 12px">Cancel</button>
+<button onClick="{{doImport}}" title="Import (Enter)" style="height: 32px; padding: 0 14px; border-radius: 8px; background: var(--hi); color: var(--onhi); font-weight: 600">Import</button>
+</div>
+</div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["dark","light"],"default":"dark","section":"Look"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { cat: 'All', importOpen: false, importing: false }; }
+  renderVals() {
+    const s = this.state;
+    const raw = [['Redis', 'Systems', 'Medium', 3, 8], ['BPE Tokenizer', 'AI', 'Easy', 2, 6], ['Inference Engine', 'AI', 'Hard', 0, 10], ['SQLite', 'Systems', 'Hard', 0, 9], ['Git', 'Other', 'Medium', 1, 7], ['HTTP Server', 'Other', 'Easy', 5, 5]];
+    return {
+      theme: this.props.theme ?? 'dark',
+      cats: ['All', 'AI', 'Systems', 'Other'].map((label) => ({ label, on: s.cat === label, pick: () => this.setState({ cat: label }) })),
+      courses: raw.filter((r) => s.cat === 'All' || r[1] === s.cat).map(([name, cat, diff, done, total]) => ({ name, cat, diff, done, total, pct: Math.round(done / total * 100) + '%', href: done > 0 ? 'Main.dc.html' : 'Start.dc.html' })),
+      importOpen: s.importOpen, importing: s.importing,
+      openImport: () => this.setState({ importOpen: true, importing: false }),
+      closeImport: () => this.setState({ importOpen: false }),
+      doImport: () => { this.setState({ importing: true }); setTimeout(() => this.setState({ importOpen: false, importing: false }), 1800); }
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+/* Tokens and classes taken from the design files (Main/Home/Start/Settings.dc.html). */
+body { margin: 0 }
+.app {
+  --bg:#0B0C0E; --raise:#16181C; --line:#202329; --tx:#EDEEF0; --mut:#8B9099; --code:#B9BEC6;
+  --acc:#C8F250; --hi:#C8F250; --onhi:#0B0C0E; --bad:#F2766B; --s:#E0B46C;
+  min-height: 100vh; background: var(--bg); color: var(--tx);
+  font: 13px/1.5 Inter, 'Noto Sans SC', system-ui, sans-serif;
+}
+.app[data-theme=light] {
+  --bg:#FFFFFF; --raise:#F3F4F5; --line:#E4E6E9; --tx:#111315; --mut:#5F656E; --code:#30343A;
+  --acc:#3F6B00; --hi:#C8F250; --onhi:#111315; --bad:#C0352B; --s:#8A4B00;
+}
+.app * { box-sizing: border-box }
+.app button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none }
+.app button:disabled { cursor: default; opacity: .5 }
+.app a { color: inherit; text-decoration: none }
+.mono { font-family: 'JetBrains Mono', ui-monospace, monospace }
+.sm { font-size: 12px; color: var(--mut) }
+.bad { color: var(--bad) }
+.ok { color: var(--acc) }
+
+.tab { height: 28px; padding: 0 10px; border-radius: 6px; color: var(--mut) }
+.tab[aria-pressed=true] { color: var(--tx); background: var(--raise) }
+.ic { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--mut) }
+.ic:hover { background: var(--raise); color: var(--tx) }
+.seg { width: 14px; height: 3px; border-radius: 2px; background: var(--line) }
+.seg[data-s=pass] { background: var(--acc) } .seg[data-s=cur] { background: var(--tx) }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line) }
+.dot[data-s=pass] { background: var(--acc) }
+.dot[data-s=fail] { background: var(--bad); border-radius: 1px }
+.dot[data-s=running] { background: var(--tx); animation: pulse 1s infinite }
+.sw { width: 28px; height: 16px; border-radius: 8px; background: var(--line); padding: 2px; display: inline-flex }
+.sw > span { width: 12px; height: 12px; border-radius: 6px; background: var(--mut); transition: transform .15s }
+.sw[aria-checked=true] { background: var(--hi) }
+.sw[aria-checked=true] > span { transform: translateX(12px); background: var(--onhi) }
+.sk { height: 10px; border-radius: 5px; background: var(--raise); animation: pulse 1.2s infinite }
+@keyframes pulse { 50% { opacity: .4 } }
+@keyframes spin { to { transform: rotate(360deg) } }
+
+.btn-hi { height: 30px; padding: 0 12px; border-radius: 8px; background: var(--hi) !important; color: var(--onhi) !important; font-weight: 600; display: inline-flex; align-items: center; gap: 8px }
+.btn-line { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line) !important; font-weight: 500 }
+
+/* markdown (guide + chat) */
+.md { font-size: 14px; line-height: 1.8; color: var(--code) }
+.md > :first-child { margin-top: 0 }
+.md p, .md ul, .md ol { margin: 0 0 16px }
+.md h1, .md h2, .md h3 { color: var(--tx); font-weight: 600; margin: 24px 0 10px; line-height: 1.35 }
+.md h1 { font-size: 20px } .md h2 { font-size: 16px } .md h3 { font-size: 14px }
+.md code { font: 12px 'JetBrains Mono', monospace; background: var(--raise); padding: 1px 5px; border-radius: 4px }
+.md pre { margin: 0 0 16px; padding: 12px 14px; background: var(--raise); border-radius: 8px; font: 12px/1.75 'JetBrains Mono', monospace; overflow-x: auto }
+.md pre code { background: none; padding: 0 }
+.md table { width: 100%; border-collapse: collapse; margin-bottom: 16px }
+.md td, .md th { padding: 8px 8px 8px 0; border-top: 1px solid var(--line); text-align: left }
+.md blockquote { margin: 0 0 16px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--mut) }
+.md a { text-decoration: underline }
+.codebox { position: relative }
+.codebox .copy { position: absolute; top: 8px; right: 10px; font-size: 11px }
+
+/* home */
+.card { transition: background .15s } .card:hover { background: var(--raise) !important }
+.chip { height: 28px; padding: 0 10px; border-radius: 6px; color: var(--mut) }
+.chip[aria-pressed=true] { color: var(--tx); background: var(--raise) }
+
+/* segmented control (start + settings) */
+.segs { display: flex; padding: 3px; border-radius: 9px; background: var(--raise) }
+.segs button { height: 28px; padding: 0 12px; border-radius: 6px; color: var(--mut) }
+.segs.wide button { flex: 1; height: 34px }
+.segs button[aria-pressed=true] { background: var(--bg); color: var(--tx); font-weight: 500; box-shadow: 0 0 0 1px var(--line) }
+
+/* settings */
+.row { display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 8px 0; border-top: 1px solid var(--line) }
+.row > label, .row > .l { flex: 0 0 140px; color: var(--mut) }
+.in { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--tx); font: 13px 'JetBrains Mono', monospace; outline: 0; text-align: right }
+.in:hover { background: var(--raise) } .in:focus { border-color: var(--line); background: var(--raise) }
+.settings h2 { margin: 48px 0 12px; font-size: 13px; font-weight: 600 }
+
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: flex-start; justify-content: center; padding-top: 120px; z-index: 50 }
+.modal { background: var(--bg); border: 1px solid var(--line); border-radius: 16px; padding: 24px; box-shadow: 0 24px 64px rgba(0,0,0,.5); max-width: calc(100% - 32px) }
+.resizer { width: 5px; margin: 0 -2px; flex: none; cursor: col-resize; z-index: 5 }
+.resizer:hover { background: var(--line) }
