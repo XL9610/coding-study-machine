@@ -12,6 +12,14 @@ const CATALOG = [
   ['bittorrent', 'BitTorrent'], ['firewall', 'Firewall (early access)'], ['docker', 'Docker (deprecated)'],
 ]
 const repoUrl = (slug) => `github.com/codecrafters-io/build-your-own-${slug}`
+// Courses from elsewhere, tested with pytest / Maelstrom instead of a CodeCrafters tester. Listed so you can see
+// what's next; they can't be imported until that kind of course is supported.
+const SOON = [
+  'Stanford CS336 · Language models from scratch (github.com/stanford-cs336/assignment1-basics)',
+  'MiniTorch · Build your own PyTorch (github.com/minitorch/minitorch)',
+  'Gossip Glomers · Distributed systems (fly.io/dist-sys)',
+  'minbpe · Karpathy\'s BPE exercise (github.com/karpathy/minbpe)',
+]
 
 function ImportDialog({ onClose, imported }) {
   const [url, setUrl] = useState(SUGGESTED)
@@ -39,6 +47,9 @@ function ImportDialog({ onClose, imported }) {
           style={{ width: '100%', height: 38, padding: '0 8px', marginBottom: 8, borderRadius: 8, border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--tx)', fontSize: 13 }}>
           {CATALOG.map(([s, label]) => <option key={s} value={s}>{label}{imported.includes(s) ? t(' ✓ imported', ' ✓ 已导入') : ''}</option>)}
           <option value="">{t('Other (enter the address below)', '其他地址（在下面填写）')}</option>
+          <optgroup label={t('Coming soon', '即将支持')}>
+            {SOON.map((s) => <option key={s} disabled>{s}</option>)}
+          </optgroup>
         </select>
         <input id="repo" aria-label="Repository URL" ref={input} className="mono" placeholder={SUGGESTED} value={url} onChange={(e) => setUrl(e.target.value)}
           style={{ width: '100%', height: 38, padding: '0 12px', borderRadius: 8, border: '1px solid var(--line)', background: 'transparent', color: 'var(--tx)', fontSize: 13, outline: 0 }} />

@@ -54,6 +54,8 @@ All CodeCrafters courses that have a Python version are in the **Import** list:
 **AI:** Tokenizer · Inference Engine · Claude Code (beta)
 **Systems:** Redis · Shell · HTTP Server · grep · SQLite · Git · Interpreter · Kafka · DNS Server · BitTorrent · Firewall · Docker
 
+**Coming soon** (courses tested with pytest or Maelstrom instead of a CodeCrafters tester): [Stanford CS336](https://github.com/stanford-cs336/assignment1-basics) · [MiniTorch](https://github.com/minitorch/minitorch) · [Gossip Glomers](https://fly.io/dist-sys/) · [minbpe](https://github.com/karpathy/minbpe)
+
 You can also import any other `github.com/codecrafters-io/build-your-own-*` repo by URL. Course content is downloaded from CodeCrafters when you import a course; this repo doesn't include it.
 
 ![Home](docs/screenshots/home.png)
