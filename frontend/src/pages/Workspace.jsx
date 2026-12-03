@@ -81,12 +81,13 @@ export default function Workspace({ id, settings, onSettings, theme }) {
   }
 
   async function genGuide() {
-    setGuide({ state: 'loading' })
+    const m = n  // writing a guide takes a while; if you've moved to another stage by then, don't show it there
+    setGuide({ state: 'loading', n: m })
     try {
-      const { zh } = await api(`/courses/${id}/stages/${n}/guide`, { method: 'POST' })
-      setStage((s) => ({ ...s, zh }))
-      setGuide({ state: 'ready' })
-    } catch (e) { setGuide({ state: 'failed', error: e.message }) }
+      const { zh } = await api(`/courses/${id}/stages/${m}/guide`, { method: 'POST' })
+      setStage((s) => (s.n === m ? { ...s, zh } : s))
+      setGuide((g) => (g.n === m ? { state: 'ready' } : g))
+    } catch (e) { setGuide((g) => (g.n === m ? { state: 'failed', error: e.message } : g)) }
   }
 
   useEffect(() => {
