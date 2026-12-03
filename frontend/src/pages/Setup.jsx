@@ -105,6 +105,8 @@ export default function Setup({ settings, onSettings, hasCourses, onImport, onSy
           </div>
           {ghError && <div className="sm bad" style={{ marginTop: 8 }}>✕ {ghError}</div>}
         </>)}
+        {skipSync && !sync.remote && <button className="sm" style={{ textDecoration: 'underline' }}
+          onClick={() => { localStorage.removeItem('skipSync'); setSkipSync(false) }}>{t('Set up sync after all', '还是要设置同步')}</button>}
       </Step>
 
       <Step n={3} done={hasCourses} title="Pick your first course">
