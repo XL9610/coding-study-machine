@@ -195,6 +195,14 @@ assert any("app/main.py was changed on another computer" in m["content"] for m i
            if m["role"] == "note")  # stage 2 is the current one: told there
 backend.DATA = dev_b
 assert backend.sync()["ok"] and (dev_b / f"courses/{cid}/app/main.other-device.py").exists()
+# a new computer imports the same course before connecting: its untouched starter must not win over real code
+backend.DATA = tmp / "data-c"
+assert c.post("/api/courses/import", json={"repo_url": "github.com/codecrafters-io/build-your-own-tokenizer"}).status_code == 200
+backend.connect_remote()
+assert backend.sync()["ok"]
+assert (backend.DATA / main_rel).read_text() == "# from A\n"
+assert (backend.DATA / f"courses/{cid}/app/main.other-device.py").read_text() == "# from B\n"  # the earlier one, not a starter copy
+backend.DATA = dev_b
 c.put("/api/settings", json={"sync_repo": f"file://{tmp}/nope.git"})
 backend.connect_remote()
 assert backend.sync()["message"].startswith("Can't reach the sync repo")  # broken remote: local fallback
