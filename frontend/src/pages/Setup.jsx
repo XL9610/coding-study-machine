@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, t } from '../api.js'
 
 // First-run setup on Home: connect an AI → sign in to GitHub for sync → pick a first course.
@@ -29,16 +29,13 @@ export default function Setup({ settings, onSettings, hasCourses, onImport, onSy
   const syncDone = !!sync?.remote || skipSync
   const waiting = !!gh?.code || (!!gh?.user && !sync?.remote && !skipSync)
 
-  useEffect(() => {
-    Promise.all([api('/github'), api('/sync')]).then(async ([g, s]) => {
-      setGh(g); setSync(s)
-      if (g.user && !s.remote && !skipSync) { // signed in outside the app (e.g. `gh auth login` in a terminal): connect now
-        const r = await api('/sync/connect', { method: 'POST' })
-        setSync(r)
-        if (r.remote) onSynced()
-      }
-    })
-  }, [])
+  useEffect(() => { api('/github').then(setGh); api('/sync').then(setSync) }, [])
+  const tried = useRef(false)
+  useEffect(() => { // signed in but not connected (e.g. `gh auth login` in a terminal, or sync un-skipped): connect once
+    if (!gh?.user || !sync || sync.remote || skipSync || tried.current) return
+    tried.current = true
+    api('/sync/connect', { method: 'POST' }).then((r) => { setSync(r); if (r.remote) onSynced() })
+  }, [gh?.user, !!sync, skipSync])
   useEffect(() => { // while GitHub sign-in / first sync is under way, check every 2 s
     if (!waiting) return
     const t = setInterval(async () => {
