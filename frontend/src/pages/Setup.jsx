@@ -29,7 +29,16 @@ export default function Setup({ settings, onSettings, hasCourses, onImport, onSy
   const syncDone = !!sync?.remote || skipSync
   const waiting = !!gh?.code || (!!gh?.user && !sync?.remote && !skipSync)
 
-  useEffect(() => { api('/github').then(setGh); api('/sync').then(setSync) }, [])
+  useEffect(() => {
+    Promise.all([api('/github'), api('/sync')]).then(async ([g, s]) => {
+      setGh(g); setSync(s)
+      if (g.user && !s.remote && !skipSync) { // signed in outside the app (e.g. `gh auth login` in a terminal): connect now
+        const r = await api('/sync/connect', { method: 'POST' })
+        setSync(r)
+        if (r.remote) onSynced()
+      }
+    })
+  }, [])
   useEffect(() => { // while GitHub sign-in / first sync is under way, check every 2 s
     if (!waiting) return
     const t = setInterval(async () => {
