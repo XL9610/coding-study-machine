@@ -22,6 +22,7 @@ export default function Setup({ settings, onSettings, hasCourses, onImport, onSy
   const [gh, setGh] = useState(null) // {gh, user, code}
   const [sync, setSync] = useState(null) // {ok, message, remote}
   const [ghError, setGhError] = useState('')
+  const [asking, setAsking] = useState(false)
   const [skipSync, setSkipSync] = useState(localStorage.getItem('skipSync') === '1')
 
   const aiDone = !!(settings?.api_key_masked && settings?.chat_model)
@@ -54,12 +55,14 @@ export default function Setup({ settings, onSettings, hasCourses, onImport, onSy
 
   async function signIn() {
     setGhError('')
+    setAsking(true)
     try {
       const r = await api('/github/login', { method: 'POST' })
       setGh({ ...gh, code: r.code })
       navigator.clipboard?.writeText(r.code).catch(() => {})
-      window.open(r.url)
+      window.open(r.url)  // a browser may block this after the wait; "Copy & open GitHub" is there for that
     } catch (e) { setGhError(e.message) }
+    setAsking(false)
   }
 
   return (
@@ -88,7 +91,7 @@ export default function Setup({ settings, onSettings, hasCourses, onImport, onSy
         </> : gh.user ? <div className="sm">{t(`Signed in as ${gh.user}, connecting your sync repo…`, `已登录 ${gh.user}，正在连接同步仓库…`)}{sync.message && ` ${sync.message}`}</div> : <>
           <div className="sm" style={{ marginBottom: 10 }}>{t('Your code, progress, chats and memory go into a private repo on your GitHub, so you can carry on from any computer.', '代码、进度、聊天和记忆会存进你 GitHub 上的一个私有仓库，换电脑也能接着学。')}</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <button className="btn-hi" onClick={signIn} disabled={!gh.gh}>Sign in with GitHub</button>
+            <button className="btn-hi" onClick={signIn} disabled={!gh.gh || asking}>{asking ? t('Asking GitHub for a code…', '正在向 GitHub 要验证码…') : 'Sign in with GitHub'}</button>
             <button className="sm" style={{ textDecoration: 'underline' }} onClick={() => { localStorage.setItem('skipSync', '1'); setSkipSync(true) }}>Skip — keep everything on this computer</button>
           </div>
           {ghError && <div className="sm bad" style={{ marginTop: 8 }}>✕ {ghError}</div>}

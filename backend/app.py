@@ -1076,9 +1076,20 @@ def github_login():
                              env={**os.environ, "BROWSER": "true", "GH_BROWSER": "true"})  # we open the page ourselves
         p.stdin.write("\n\n\n")
         p.stdin.close()
-        code = next((m[1] for line in p.stdout if (m := re.search(r"one-time code: (\S+)", line))), None)
+        timer = threading.Timer(30, p.kill)  # a network that can't reach GitHub would otherwise hang here
+        timer.start()
+        out, code = [], None
+        for line in p.stdout:
+            out.append(line.strip())
+            if m := re.search(r"one-time code: (\S+)", line):
+                code = m[1]
+                break
+        timer.cancel()
         if not code:
-            raise HTTPException(502, T("GitHub didn't send a code: check your connection and try again", "GitHub 没有给验证码：检查一下网络再试"))
+            p.kill()
+            said = next((s for s in reversed(out) if s), "")
+            raise HTTPException(502, T("GitHub didn't send a code: check your connection (some networks need a proxy for GitHub) and try again",
+                                       "GitHub 没有给验证码：检查一下网络（有的网络要开代理才能连 GitHub）再试") + (f" ({said[:200]})" if said else ""))
         GH_LOGIN.update(proc=p, code=code)
         threading.Thread(target=finish_login, args=(p,), daemon=True).start()
     return {"code": GH_LOGIN["code"], "url": "https://github.com/login/device"}
