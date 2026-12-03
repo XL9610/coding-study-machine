@@ -140,3 +140,7 @@ Every push to `main` runs `./check.sh` on GitHub Actions; if it passes, `main` i
 ## Credits
 
 Course content and testers are by [CodeCrafters](https://github.com/codecrafters-io) (MIT licensed) and are downloaded from their repos when you import a course.
+
+## License
+
+[MIT](LICENSE)
