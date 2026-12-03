@@ -9,8 +9,23 @@ New-Item -ItemType Directory -Force $base | Out-Null
 if (-not (Test-Path $exe)) {
   Write-Host "Downloading the desktop window (Electron $electron, ~110 MB)..."
   $zip = "$base\electron.zip"
-  Invoke-WebRequest "https://github.com/electron/electron/releases/download/v$electron/electron-v$electron-win32-x64.zip" -OutFile $zip -UseBasicParsing
-  Expand-Archive $zip "$base\electron" -Force
+  $name = "electron-v$electron-win32-x64.zip"
+  # curl.exe (built into Windows) resumes where a dropped connection left off; GitHub downloads
+  # get reset on some networks, so after a few tries fall back to the npmmirror copy.
+  $urls = "https://github.com/electron/electron/releases/download/v$electron/$name",
+          "https://cdn.npmmirror.com/binaries/electron/$electron/$name"
+  $done = $false
+  foreach ($url in $urls) {
+    foreach ($try in 1..3) {
+      curl.exe -fL --progress-bar --connect-timeout 15 --retry 3 -C - -o $zip $url
+      if ($LASTEXITCODE -eq 0) { $done = $true; break }
+      Write-Host "Download interrupted, retrying..."
+    }
+    if ($done) { break }
+  }
+  if (-not $done) { throw "Couldn't download Electron. Check the internet connection and run the installer again." }
+  try { Expand-Archive $zip "$base\electron" -Force }
+  catch { Remove-Item $zip; throw "The Electron download was damaged. Run the installer again." }
   Remove-Item $zip
 }
 Copy-Item "$PSScriptRoot\..\icon.ico" "$base\icon.ico" -Force
