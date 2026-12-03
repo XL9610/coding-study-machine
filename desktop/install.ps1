@@ -15,14 +15,19 @@ if (-not (Test-Path $exe)) {
   $urls = "https://github.com/electron/electron/releases/download/v$electron/$name",
           "https://cdn.npmmirror.com/binaries/electron/$electron/$name"
   $done = $false
+  # curl is given a plain relative file name: some curl builds can't open a full path that contains
+  # a non-English Windows user name (e.g. Chinese characters in C:\Users\<name>).
+  Push-Location $base
+  [Environment]::CurrentDirectory = $base
   foreach ($url in $urls) {
     foreach ($try in 1..3) {
-      curl.exe -fL --progress-bar --connect-timeout 15 --retry 3 -C - -o $zip $url
+      curl.exe -fL --progress-bar --connect-timeout 15 --retry 3 -C - -o electron.zip $url
       if ($LASTEXITCODE -eq 0) { $done = $true; break }
       Write-Host "Download interrupted, retrying..."
     }
     if ($done) { break }
   }
+  Pop-Location
   if (-not $done) { throw "Couldn't download Electron. Check the internet connection and run the installer again." }
   try { Expand-Archive $zip "$base\electron" -Force }
   catch { Remove-Item $zip; throw "The Electron download was damaged. Run the installer again." }
