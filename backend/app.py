@@ -951,7 +951,12 @@ def resolve(path: str) -> tuple[str, str] | None:
             g("add", "--", path)
         return None
     note = None
-    if "/app/" in path:  # your code: this device's version stays, the other one is saved next to it
+    start = g("show", f"{Path(path).parts[1]}/start:{path}") if "/app/" in path else None
+    if start and not start.returncode and start.stdout in (ours.stdout, theirs.stdout):
+        # one side never touched the starter (e.g. the course was just imported on a new computer): take the other
+        f.write_text(theirs.stdout if ours.stdout == start.stdout else ours.stdout)
+        g("add", "--", path)
+    elif "/app/" in path:  # your code: this device's version stays, the other one is saved next to it
         other = f.with_name(f"{f.stem}.other-device{f.suffix}")
         f.write_text(ours.stdout)
         other.write_text(theirs.stdout)
