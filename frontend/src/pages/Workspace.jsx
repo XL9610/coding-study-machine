@@ -68,7 +68,8 @@ export default function Workspace({ id, settings, onSettings, theme }) {
 
   useEffect(() => {
     localStorage.setItem('lastCourse', id)
-    loadStages().then((st) => setN((st.find((s) => s.status === 'cur') || st.at(-1)).n)).catch(() => go('/'))
+    const want = +location.hash.split('/')[3] // #/course/<id>/<n> opens that stage (from the roadmap)
+    loadStages().then((st) => setN((st.find((s) => s.n === want) || st.find((s) => s.status === 'cur') || st.at(-1)).n)).catch(() => go('/'))
   }, [id])
 
   async function loadFiles(paths) {
