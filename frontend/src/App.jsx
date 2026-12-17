@@ -30,7 +30,10 @@ export default function App() {
     addEventListener('hashchange', f)
     return () => removeEventListener('hashchange', f)
   }, [])
-  useEffect(() => { api('/settings').then(setSettings) }, [])
+  useEffect(() => { // the window can open before the server is ready: keep trying
+    const load = () => api('/settings').then(setSettings, () => setTimeout(load, 1000))
+    load()
+  }, [])
   // The app window's title bar takes this color.
   useEffect(() => { document.querySelector('meta[name=theme-color]').content = theme === 'light' ? '#FFFFFF' : '#0B0C0E' }, [theme])
 

@@ -65,9 +65,13 @@ function ImportDialog({ onClose, imported }) {
   )
 }
 
-const complete = (courses, id) => courses.some((k) => k.id === id && k.done === k.total)
+const complete = (courses, id) => courses.some((k) => k.id === id && k.total > 0 && k.done === k.total)
+
+// total 0: imported on another computer and the content isn't here yet (the backend is downloading it).
+const status = (k) => (k.content === 'failed' ? t('Download failed', '下载失败') : t('Downloading…', '下载中…'))
 
 function Progress({ k }) {
+  if (!k.total) return <span className={k.content === 'failed' ? 'sm bad' : 'sm'}>{status(k)}</span>
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
       <div style={{ flex: 1, height: 3, borderRadius: 2, background: 'var(--line)' }}>
@@ -133,12 +137,22 @@ function Roadmap({ courses, current, open, onOpen }) {
   )
 }
 
+function DownloadState({ k, onRetry }) {
+  if (k.content !== 'failed') return <div className="sm">{t('Downloading this course’s content to this computer… Your code and progress are already here.', '正在把这门课的内容下载到这台电脑……你的代码和进度已经在了。')}</div>
+  return (
+    <>
+      <button onClick={() => onRetry(k.id)} className="btn-hi" style={{ height: 34 }}>{t('Retry download', '重新下载')}</button>
+      <div className="sm bad" style={{ marginTop: 10, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{k.error}</div>
+    </>
+  )
+}
+
 // Side panel for one course on the path: its stages, or how to get it. Prerequisites are a suggestion, never a lock.
-function Panel({ c, k, todo, onClose }) {
+function Panel({ c, k, todo, onClose, onRetry }) {
   const [stages, setStages] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => { if (k) api(`/courses/${c.id}/stages`).then(setStages) }, [])
+  useEffect(() => { if (k?.total) api(`/courses/${c.id}/stages`).then(setStages).catch((e) => setError(e.message)) }, [!!k?.total])
   useEffect(() => {
     const f = (e) => e.key === 'Escape' && onClose()
     addEventListener('keydown', f)
@@ -163,6 +177,8 @@ function Panel({ c, k, todo, onClose }) {
       <div style={{ marginTop: 24 }}>
         {c.soon ? (
           <a href={c.soon} target="_blank" rel="noreferrer" className="btn-line" style={{ display: 'inline-flex', alignItems: 'center' }}>{c.soon.replace('https://', '')} ↗</a>
+        ) : k && !k.total ? (
+          <DownloadState k={k} onRetry={onRetry} />
         ) : k ? (
           <button onClick={() => enter()} className="btn-hi" style={{ height: 34 }}>{k.started ? t('Continue', '继续') : t('Start', '开始')}</button>
         ) : (
@@ -194,13 +210,24 @@ export default function Home({ settings, onSettings }) {
   const [importing, setImporting] = useState(false)
   const [cont, setCont] = useState(null) // {course, stage}
 
-  const loadCourses = () => api('/courses').then(setCourses)
+  const [loadError, setLoadError] = useState('')
+
+  const loadCourses = () => api('/courses').then((cs) => { setCourses(cs); setLoadError('') }, (e) => setLoadError(e.message))
+  const retryDownload = (id) => api(`/courses/${id}/download`, { method: 'POST' }).catch(() => {}).then(loadCourses)
   useEffect(() => { loadCourses() }, [])
+  // Ask again every 2 s while the list can't be loaded (the server may still be starting) or a course is downloading.
+  const polling = !courses || !!loadError || courses.some((c) => c.content === 'downloading')
+  useEffect(() => {
+    if (!polling) return
+    const timer = setInterval(loadCourses, 2000)
+    return () => clearInterval(timer)
+  }, [polling])
   useEffect(() => {
     if (!courses) return
     const last = localStorage.getItem('lastCourse')
-    const course = courses.find((c) => c.id === last && c.started) || courses.find((c) => c.started)
-    if (course) api(`/courses/${course.id}/stages`).then((st) => setCont({ course, stages: st, stage: st.find((s) => s.status === 'cur') || st.at(-1) }))
+    const usable = courses.filter((c) => c.started && c.total)
+    const course = usable.find((c) => c.id === last) || usable[0]
+    if (course) api(`/courses/${course.id}/stages`).then((st) => setCont({ course, stages: st, stage: st.find((s) => s.status === 'cur') || st.at(-1) })).catch(() => {})
   }, [courses])
   useEffect(() => {
     const f = (e) => { if (e.ctrlKey && e.key === 'i') { e.preventDefault(); setImporting(true) } }
@@ -218,6 +245,17 @@ export default function Home({ settings, onSettings }) {
         <button onClick={() => setImporting(true)} title="Import from GitHub (Ctrl+I)" className="btn-line">Import</button>
         <a href="#/settings" className="ic" title="Settings (Ctrl+,)" aria-label="Settings"><Gear /></a>
       </header>
+
+      {!courses && (
+        <div role="status" style={{ margin: '56px 0', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 12 }}>
+          {loadError ? <>
+            <div style={{ fontSize: 15, fontWeight: 600 }}>{t("Couldn't load your courses", '课程列表加载失败')}</div>
+            <div className="sm bad" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{loadError}</div>
+            <div className="sm">{t('Your code and progress are safe. Trying again automatically…', '你的代码和进度都还在。正在自动重试……')}</div>
+            <button onClick={loadCourses} className="btn-line">{t('Retry now', '立即重试')}</button>
+          </> : <div className="sm">{t('Loading…', '加载中…')}</div>}
+        </div>
+      )}
 
       {courses && <Setup settings={settings} onSettings={onSettings} hasCourses={courses.length > 0} onImport={() => setImporting(true)} onSynced={loadCourses} />}
 
@@ -248,7 +286,12 @@ export default function Home({ settings, onSettings }) {
         <>
           <div className="sm" style={{ margin: '72px 0 12px' }}>{t('Other courses', '其他课程')}</div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 1, background: 'var(--line)', border: '1px solid var(--line)', borderRadius: 16, overflow: 'hidden' }}>
-            {other.map((k) => (
+            {other.map((k) => !k.total ? (
+              <div key={k.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 12, padding: 24, minHeight: 168, background: 'var(--bg)' }}>
+                <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: -0.2 }}>{k.name}</div>
+                <DownloadState k={k} onRetry={retryDownload} />
+              </div>
+            ) : (
               <a key={k.id} href={k.started ? `#/course/${k.id}` : `#/start/${k.id}`} className="card"
                 style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: 24, minHeight: 168, background: 'var(--bg)' }}>
                 <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: -0.2 }}>{k.name}</div>
@@ -262,7 +305,7 @@ export default function Home({ settings, onSettings }) {
         </>
       )}
 
-      {open && courses && <Panel key={open.id} c={open} k={courses.find((k) => k.id === open.id)} todo={(open.after || []).filter((p) => !complete(courses, p)).map((p) => ROADMAP.find((r) => r.id === p).name)} onClose={() => setOpen(null)} />}
+      {open && courses && <Panel key={open.id} c={open} k={courses.find((k) => k.id === open.id)} todo={(open.after || []).filter((p) => !complete(courses, p)).map((p) => ROADMAP.find((r) => r.id === p).name)} onClose={() => setOpen(null)} onRetry={retryDownload} />}
       {importing && <ImportDialog onClose={() => setImporting(false)} imported={(courses || []).map((c) => c.id)} />}
     </div>
   )

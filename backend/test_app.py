@@ -202,6 +202,73 @@ backend.connect_remote()
 assert backend.sync()["ok"]
 assert (backend.DATA / main_rel).read_text() == "# from A\n"
 assert (backend.DATA / f"courses/{cid}/app/main.other-device.py").read_text() == "# from B\n"  # the earlier one, not a starter copy
+
+# ---- a course synced from another computer whose content isn't on this one: the list still loads, the rest works,
+# and the content is downloaded in the background
+import shutil, time  # noqa: E401, E402
+real_cache, real_fetch = backend.CACHE, backend.fetch
+other = backend.DATA / "courses" / "kafka" / ".study"
+backend.write_json(other / "course.json", {"owner": "codecrafters-io", "repo": "build-your-own-kafka", "tester": "kafka-tester"})
+backend.write_json(other / "start.json", {"goal": "build"})
+backend.write_json(other / "progress.json", {"passed": [1]})
+
+
+def course(i):
+    r = c.get("/api/courses")
+    assert r.status_code == 200, r.text
+    return next(k for k in r.json() if k["id"] == i)
+
+
+def wait(i):
+    end = time.time() + 60
+    while (k := course(i))["content"] == "downloading":
+        assert time.time() < end, k
+        time.sleep(0.05)
+    return k
+
+
+gate, online = threading.Event(), False
+
+
+def fake_fetch(owner, repo):
+    gate.wait(30)
+    if not online:
+        raise backend.HTTPException(500, "offline")
+    if repo == "build-your-own-kafka":  # any course definition will do
+        shutil.copytree(real_cache / "build-your-own-tokenizer", backend.CACHE / repo)
+    return backend.CACHE / repo
+
+
+def fake_build(owner, tester):
+    (backend.CACHE / tester).mkdir()
+    shutil.copy(real_cache / "tokenizer-tester" / "tester", backend.CACHE / tester / "tester")
+
+
+real_build = backend.build_tester
+backend.CACHE, backend.fetch, backend.build_tester = tmp / "cache", fake_fetch, fake_build
+backend.CACHE.mkdir()
+for name in ("build-your-own-tokenizer", "tokenizer-tester"):
+    (backend.CACHE / name).symlink_to(real_cache / name)
+k = course("kafka")
+assert (k["content"], k["total"], k["done"], k["started"]) == ("downloading", 0, 1, True), k
+assert course(cid)["content"] == "ready" and course(cid)["total"] == 8
+assert c.get("/api/courses/kafka/stages").status_code == 503 and backend.current_stage("kafka") == 2
+gate.set()
+assert (k := wait("kafka"))["content"] == "failed" and k["error"] == "offline", k
+assert course("kafka")["content"] == "failed"  # no endless retrying on its own
+online = True
+assert c.post("/api/courses/kafka/download").status_code == 200
+assert (k := wait("kafka"))["content"] == "ready" and (k["total"], k["done"]) == (8, 1), k
+(backend.CACHE / "kafka-tester" / "tester").unlink()  # only the tester is gone: the course opens, tests say why they can't run
+gate.clear(); online = False
+assert (k := course("kafka"))["total"] == 8 and k["content"] != "ready", k
+assert c.get("/api/courses/kafka/stages").status_code == 200
+(other / "course.json").write_text("{}")  # broken metadata: only that course fails
+assert course("kafka")["content"] == "failed" and course(cid)["content"] == "ready"
+gate.set()
+shutil.rmtree(other.parent)
+backend.CACHE, backend.fetch, backend.build_tester = real_cache, real_fetch, real_build
+
 backend.DATA = dev_b
 c.put("/api/settings", json={"sync_repo": f"file://{tmp}/nope.git"})
 backend.connect_remote()

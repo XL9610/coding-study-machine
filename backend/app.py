@@ -238,12 +238,24 @@ def meta(cid: str) -> dict:
     return read_json(study(cid) / "course.json", {})
 
 
+def definition_file(cid: str) -> Path:
+    return CACHE / meta(cid)["repo"] / "course-definition.yml"
+
+
+def tester_file(cid: str) -> Path:
+    return CACHE / meta(cid)["tester"] / "tester"
+
+
 def definition(cid: str) -> dict:
-    return yaml.safe_load((CACHE / meta(cid)["repo"] / "course-definition.yml").read_text())
+    if not definition_file(cid).exists():
+        start_download(cid)
+        raise HTTPException(503, T("This course's content is still downloading, try again in a minute",
+                                   "这门课的内容还在下载，过一会儿再试"))
+    return yaml.safe_load(definition_file(cid).read_text())
 
 
 def stages(cid: str) -> list[dict]:
-    passed = set(read_json(study(cid) / "progress.json", {"passed": []})["passed"])
+    passed = set(passed_stages(cid))
     out, cur = [], False
     for i, st in enumerate(definition(cid)["stages"], 1):
         status = "pass" if i in passed else ("" if cur else "cur")
@@ -251,6 +263,17 @@ def stages(cid: str) -> list[dict]:
         out.append({"n": i, "slug": st["slug"], "name": st["name"],
                     "difficulty": st.get("difficulty", ""), "status": status})
     return out
+
+
+def passed_stages(cid: str) -> list[int]:
+    return read_json(study(cid) / "progress.json", {"passed": []})["passed"]
+
+
+def current_stage(cid: str) -> int:
+    """The first stage not passed yet (the last one if all are). Works without the course content, for sync."""
+    passed = passed_stages(cid)
+    n = next(i for i in range(1, len(passed) + 2) if i not in passed)
+    return min(n, len(definition(cid)["stages"])) if definition_file(cid).exists() else n
 
 
 def stage_info(cid: str, n: int):
@@ -278,11 +301,73 @@ def fetch(owner: str, repo: str) -> Path:
         run("git", "pull", "-q", "--ff-only", cwd=dest)
     else:
         CACHE.mkdir(parents=True, exist_ok=True)
-        run("git", "clone", "-q", "--depth", "1", f"https://github.com/{owner}/{repo}", str(dest))
+        part = CACHE / f".{repo}.part"  # renamed when complete, so an interrupted clone is never taken for a finished one
+        shutil.rmtree(part, ignore_errors=True)
+        run("git", "clone", "-q", "--depth", "1", f"https://github.com/{owner}/{repo}", str(part))
+        part.rename(dest)
     return dest
 
 
+def build_tester(owner: str, tester: str):
+    run("go", "build", "-o", "tester", "./cmd/tester", cwd=fetch(owner, tester))
+
+
+# Sync brings your code and progress, not the course content (cache/ is per computer). A course that was imported
+# on another computer gets its content here, in the background.
+FETCH_LOCK = threading.Lock()  # an import and a background download never touch cache/ at the same time
+DOWNLOADS: dict[str, dict] = {}  # course id -> {"busy", "error"}; a failed one stays until you retry
+DOWNLOADS_LOCK = threading.Lock()
+
+
+def has_content(cid: str) -> bool:
+    return definition_file(cid).exists() and tester_file(cid).exists()
+
+
+def download(cid: str):
+    error = ""
+    try:
+        m = meta(cid)
+        with FETCH_LOCK:
+            if not definition_file(cid).exists():
+                fetch(m["owner"], m["repo"])
+            if not tester_file(cid).exists():
+                build_tester(m["owner"], m["tester"])
+    except Exception as e:
+        error = str(getattr(e, "detail", e)) or repr(e)
+    DOWNLOADS[cid] = {"busy": False, "error": error}
+
+
+def start_download(cid: str, retry: bool = False):
+    with DOWNLOADS_LOCK:
+        d = DOWNLOADS.get(cid)
+        if d and (d["busy"] or (d["error"] and not retry)):
+            return
+        DOWNLOADS[cid] = {"busy": True, "error": ""}
+    threading.Thread(target=download, args=(cid,), daemon=True).start()
+
+
+def download_state(cid: str) -> dict:
+    """content: ready | downloading | failed. Starts the download if it's needed."""
+    if has_content(cid):
+        return {"content": "ready", "error": ""}
+    start_download(cid)
+    d = DOWNLOADS[cid]
+    return {"content": "failed" if d["error"] else "downloading", "error": d["error"]}
+
+
+def need_tester(cid: str):
+    if not tester_file(cid).exists():
+        start_download(cid, retry=True)
+        raise HTTPException(503, T("This course's tester is still downloading, try again in a minute",
+                                   "这门课的测试器还在下载，过一会儿再试"))
+
+
 def _import(owner: str, repo: str) -> dict:
+    with FETCH_LOCK:
+        return _import_locked(owner, repo)
+
+
+def _import_locked(owner: str, repo: str) -> dict:
     src = fetch(owner, repo)
     if not (src / "course-definition.yml").exists():
         raise HTTPException(400, T("This repo has no course-definition.yml, so it isn't a CodeCrafters course",
@@ -292,7 +377,7 @@ def _import(owner: str, repo: str) -> dict:
     if not starter.exists():
         raise HTTPException(400, T("This course has no Python version", "这门课没有 Python 版本"))
     tester = f"{d['slug']}-tester"
-    run("go", "build", "-o", "tester", "./cmd/tester", cwd=fetch(owner, tester))
+    build_tester(owner, tester)
     init_data()
     cdir = courses_dir() / d["slug"]
     if not cdir.exists():
@@ -312,24 +397,41 @@ async def import_course(req: Request):
     return await asyncio.to_thread(_import, *m.groups())
 
 
+def summary_without_content(cid: str) -> dict:
+    """What we know before the course content is here: its id and your progress. total 0 = unknown."""
+    return {"id": cid, "name": cid.replace("-", " ").title(), "description": "", "difficulty": "",
+            "category": "AI" if cid in AI_COURSES else "Systems", "total": 0, "done": len(passed_stages(cid)),
+            "started": (study(cid) / "start.json").exists()}
+
+
+def course_summary(cid: str) -> dict:
+    out = {**summary_without_content(cid), **download_state(cid)}
+    if not definition_file(cid).exists():
+        return out
+    d = definition(cid)  # a missing tester only stops tests: the course itself can be opened
+    return {**out, "name": d.get("short_name") or d["name"], "description": d.get("short_description_md", ""),
+            "difficulty": d.get("marketing", {}).get("difficulty", ""), "total": len(d["stages"]),
+            "done": sum(s["status"] == "pass" for s in stages(cid))}
+
+
 @app.get("/api/courses")
 def list_courses():
     root = courses_dir()
     out = []
     for f in sorted(root.glob("*/.study/course.json")) if root.exists() else []:
         cid = f.parent.parent.name
-        d, st = definition(cid), stages(cid)
-        out.append({
-            "id": cid,
-            "name": d.get("short_name") or d["name"],
-            "description": d.get("short_description_md", ""),
-            "difficulty": d.get("marketing", {}).get("difficulty", ""),
-            "category": "AI" if cid in AI_COURSES else "Systems",
-            "total": len(st),
-            "done": sum(s["status"] == "pass" for s in st),
-            "started": (f.parent / "start.json").exists(),
-        })
+        try:
+            out.append(course_summary(cid))
+        except Exception as e:  # one broken course must not take the whole list down
+            out.append({**summary_without_content(cid), "content": "failed", "error": str(getattr(e, "detail", e)) or repr(e)})
     return out
+
+
+@app.post("/api/courses/{cid}/download")
+def retry_download(cid: str):
+    if not has_content(cid):
+        start_download(cid, retry=True)
+    return download_state(cid)
 
 
 @app.post("/api/courses/{cid}/start")
@@ -389,13 +491,14 @@ async def write_file(cid: str, path: str, req: Request):
 
 async def run_tester(cdir: Path, cid: str, upto: int):
     """Yields ("line", text) for each output line, then ("exit", code)."""
-    d, m = definition(cid), meta(cid)
+    need_tester(cid)
+    d = definition(cid)
     cases = [{"slug": s["slug"], "tester_log_prefix": f"stage-{i}", "title": f"Stage #{i}: {s['name']}"}
              for i, s in enumerate(d["stages"][:upto], 1)]
     env = {**os.environ, "CODECRAFTERS_REPOSITORY_DIR": str(cdir),
            "CODECRAFTERS_TEST_CASES_JSON": json.dumps(cases)}
     proc = await asyncio.create_subprocess_exec(
-        str(CACHE / m["tester"] / "tester"), env=env, cwd=tempfile.gettempdir(),
+        str(tester_file(cid)), env=env, cwd=tempfile.gettempdir(),
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
     try:
         async for raw in proc.stdout:
@@ -431,6 +534,7 @@ def mark_passed(cid: str, n: int):
 async def test_stage(cid: str, n: int):
     cdir = course_dir(cid)
     stage_info(cid, n)
+    need_tester(cid)
 
     async def gen():
         lines, status, code = [], {}, 1
@@ -999,7 +1103,7 @@ def sync() -> dict:
                     notes = [n for p in conflicted if (n := resolve(p))]
                     g("commit", "-q", "--no-edit")
             for cid, text in notes:  # tell the student in the chat of the stage they're on
-                cur = next((s["n"] for s in stages(cid) if s["status"] == "cur"), len(stages(cid)))
+                cur = current_stage(cid)
                 chat = DATA / "courses" / cid / ".study" / "chat" / f"{cur}.json"
                 write_json(chat, read_json(chat, []) + [{"role": "note", "content": text}])
             if notes:
